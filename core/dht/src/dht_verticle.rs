@@ -44,19 +44,19 @@ use tokio::{
 
 use crate::{
     dht::DHT,
-    lookup_option::LookupOption,
     rpc::rpc_server::RpcServer,
     storage::data_storage::DataStorage,
     token_manager::TokenManager,
-    ConnectionStatusListener,
 };
 use boson_api::{
     Id,
     errors::StateError,
+    ConnectionStatusListener,
     CryptoIdentity,
     LocalBoxTimerClient as TimerClient,
     LocalBoxTimerCmd as TimerCmd,
     LocalBoxTimerManager as TimerManager,
+    LookupOption,
     Network,
     NodeInfo,
     PeerInfo,

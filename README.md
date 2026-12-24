@@ -36,16 +36,11 @@ At a high level, this project provides:
 | `tools/node/` | `boson-node` | Regular node daemon |
 | `interop/` | | Test vectors and integration tests against the Java implementation |
 
-The `boson` facade also keeps the public API of the earlier single `rboson` crate (`boson::Id`,
-`boson::dht::Node`, `boson::did`, ...), so code written against it builds unchanged.
+Import the shared API with `use boson::{Identity, LookupOption, Node};`. The `dht` feature provides
+`boson::dht::KadNode` and the `higgs` feature provides `boson::higgs::HiggsNode`.
 
-Work in progress in this layout:
-
-- `Node` is still the concrete DHT node in `boson-dht`. A `Node` abstraction in `boson-api`, like
-  the Java `Node` interface, comes later; then the client crates depend on it instead of on a node
-  implementation, and the application chooses `boson-dht` or `boson-higgs`.
-- `boson-crypto` holds the libsodium-based primitives (signatures, crypto box, key derivation,
-  random); `boson-api` re-exports them at their earlier paths.
+`boson-crypto` holds the libsodium-based primitives (signatures, crypto box, key derivation,
+random). `boson-api` re-exports them at their earlier paths.
 
 ## 3. Compiling the project
 

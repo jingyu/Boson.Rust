@@ -18,7 +18,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-use boson::{dht::Node, Id, NodeInfo};
+use boson::{dht::KadNode, Id, NodeInfo};
 use clap::{Arg, ArgMatches, Command};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -204,7 +204,7 @@ pub(crate) fn display_rtinfo(path: &Path, title: &str) {
     }
 }
 
-pub(crate) fn run(matches: &ArgMatches, node: &Node) {
+pub(crate) fn run(matches: &ArgMatches, node: &KadNode) {
     let show_ipv4 = matches.get_flag("ipv4");
     let show_ipv6 = matches.get_flag("ipv6");
 

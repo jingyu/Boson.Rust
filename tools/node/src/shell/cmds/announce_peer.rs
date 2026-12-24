@@ -20,9 +20,9 @@
 
 use clap::{arg, ArgMatches, Command};
 use boson::{
-    dht::Node,
+    dht::KadNode,
     signature::{KeyPair, PrivateKey},
-    PeerInfo,
+    Node, PeerInfo,
 };
 
 pub(crate) const DEFAULT_ENDPOINT: &str = "www.example.com";
@@ -42,7 +42,7 @@ pub(crate) fn command() -> Command {
         )
 }
 
-pub(crate) async fn run(matches: &ArgMatches, node: &Node, node_key: &PrivateKey) {
+pub(crate) async fn run(matches: &ArgMatches, node: &KadNode, node_key: &PrivateKey) {
     let endpoint = matches
         .get_one::<String>("ENDPOINT")
         .map(String::as_str)
@@ -60,7 +60,7 @@ pub(crate) async fn run(matches: &ArgMatches, node: &Node, node_key: &PrivateKey
 }
 
 pub(crate) async fn announce(
-    node: &Node,
+    node: &KadNode,
     endpoint: &str,
     keypair: KeyPair,
 ) {

@@ -18,7 +18,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-use boson::dht::Node;
+use boson::{dht::KadNode, Node};
 use clap::{arg, ArgMatches, Command};
 
 pub(crate) fn command() -> Command {
@@ -27,7 +27,7 @@ pub(crate) fn command() -> Command {
         .arg(arg!(<ID> "Target value id (base58)"))
 }
 
-pub(crate) async fn run(matches: &ArgMatches, node: &Node) {
+pub(crate) async fn run(matches: &ArgMatches, node: &KadNode) {
     let id_str = matches.get_one::<String>("ID").unwrap();
     let Ok(valueid) = id_str.parse() else {
         red_print!("Invalid id '{id_str}'");

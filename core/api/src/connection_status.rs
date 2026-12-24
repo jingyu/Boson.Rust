@@ -18,12 +18,18 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+//! State of a DHT connection.
+
 use std::fmt;
 
+/// The connection state of a DHT address family.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ConnectionStatus {
+    /// The address family has no connection to the DHT.
     Disconnected,
+    /// The address family is connecting to the DHT.
     Connecting,
+    /// The address family is connected to the DHT.
     Connected,
 }
 

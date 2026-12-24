@@ -18,19 +18,13 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-use crate::ConnectionStatus;
-use boson_api::Network;
+//! Callbacks and registrations for DHT connection status changes.
 
-/// A listener for connection status changes in the DHT network.
-///
+use crate::{ConnectionStatus, Network};
+
+/// Receives connection updates for the IPv4 or IPv6 DHT.
 pub trait ConnectionStatusListener: Send + Sync {
-    ///
-    /// Called when the connection status of the Boson node changes.
-    ///
-    /// @param network the DHT network, IPv4 or IPv6.
-    /// @param newStatus the new connection status.
-    /// @param oldStatus the old connection status.
-    ///
+    /// Called with the network and its new and previous connection states.
     fn status_changed(
         &self,
         _network: Network,
@@ -39,23 +33,19 @@ pub trait ConnectionStatusListener: Send + Sync {
     ) {
     }
 
-    ///
-    /// Called when the Boson node is connecting to the Boson network.
-    ///
-    /// @param network the DHT network, IPv4 or IPv6.
-    ///
+    /// Called when the network starts connecting.
     fn connecting(&self, _network: Network) {}
 
-    ///
-    /// Called when the Boson node has established a connection to the Boson network.
-    ///
-    /// @param network the DHT network, IPv4 or IPv6.
-    ///
+    /// Called when the network connects.
     fn connected(&self, _network: Network) {}
 
-    /// Called when the Boson node has lost connection to the Boson network.
-    ///
-    /// @param network the DHT network, IPv4 or IPv6.
-    ///
+    /// Called when the network disconnects.
     fn disconnected(&self, _network: Network) {}
+}
+
+/// Owns one listener registration and detaches it when closed or dropped.
+#[must_use = "keep the registration alive to receive callbacks"]
+pub trait ListenerRegistration: Send + Sync {
+    /// Detaches this registration. Repeated calls have no effect.
+    fn close(&mut self);
 }

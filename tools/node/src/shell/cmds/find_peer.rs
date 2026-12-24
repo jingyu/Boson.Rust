@@ -18,7 +18,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-use boson::dht::Node;
+use boson::{dht::KadNode, Node};
 use clap::{arg, value_parser, ArgMatches, Command};
 
 pub(crate) fn command() -> Command {
@@ -32,7 +32,7 @@ pub(crate) fn command() -> Command {
         )
 }
 
-pub(crate) async fn run(matches: &ArgMatches, node: &Node) {
+pub(crate) async fn run(matches: &ArgMatches, node: &KadNode) {
     let id_str = matches.get_one::<String>("ID").unwrap();
     let Ok(peerid) = id_str.parse() else {
         red_print!("Invalid id '{id_str}'");

@@ -265,17 +265,7 @@ impl Value {
     }
 
     pub fn id(&self) -> Id {
-        let input = match self.pk.as_ref() {
-            Some(pk) => pk.as_bytes(),
-            _ => self.data.as_slice(),
-        };
-
-        Id::try_from({
-            let mut sha256 = Sha256::new();
-            sha256.update(input);
-            sha256.finalize().as_slice()
-        })
-        .unwrap()
+        self.pk.unwrap_or_else(|| Self::immutable_id(&self.data))
     }
 
     pub const fn public_key(&self) -> Option<&Id> {
@@ -427,7 +417,7 @@ impl Value {
                     sha256.update(nonce.as_bytes());
                 }
             }
-            sha256.update(self.seq.to_le_bytes().as_ref());
+            sha256.update(self.seq.to_be_bytes());
         }
         sha256.update(self.data.as_slice());
         sha256.finalize().to_vec()

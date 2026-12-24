@@ -25,13 +25,13 @@ use std::{
 };
 
 use boson::{
-    dht::{Node, NodeOptions},
-    did::{DHTRegistry},
-    CryptoIdentity,
+    dht::{KadNode, NodeOptions},
+    did::{DHTRegistry, Registry},
+    CryptoIdentity, Node,
 };
 use serial_test::serial;
 
-fn create_node() -> (Arc<Node>, std::path::PathBuf) {
+fn create_node() -> (Arc<KadNode>, std::path::PathBuf) {
     let suffix = format!(
         "{}-{}",
         std::process::id(),
@@ -52,7 +52,7 @@ fn create_node() -> (Arc<Node>, std::path::PathBuf) {
     );
     fs::write(&config_path, yaml).unwrap();
     let options = NodeOptions::load(&config_path).unwrap();
-    let node = Node::new(options).unwrap();
+    let node = KadNode::new(options).unwrap();
     (node, path)
 }
 
@@ -99,7 +99,7 @@ mod tests {
 
     #[tokio::test]
     #[serial]
-    async fn register_stores_card() {
+    async fn register_and_unpublish_card() {
         let (node, path) = create_node();
         node.start().await.unwrap();
         let registry = DHTRegistry::new(node.clone(), None);
@@ -107,6 +107,8 @@ mod tests {
         let card = boson::did::Card::builder(identity.clone()).build().unwrap();
 
         registry.register(&identity, &card, 0).await.unwrap();
+        assert!(registry.unpublish(card.id()).await.unwrap());
+        assert!(!registry.unpublish(card.id()).await.unwrap());
         node.stop().await.unwrap();
         drop(registry);
         drop(node);

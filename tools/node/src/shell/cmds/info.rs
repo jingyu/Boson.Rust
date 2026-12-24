@@ -18,7 +18,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-use boson::dht::Node;
+use boson::{dht::KadNode, Identity, Node};
 use clap::Command;
 
 pub(crate) fn command() -> Command {
@@ -28,7 +28,7 @@ pub(crate) fn command() -> Command {
         .visible_alias("status")
 }
 
-pub(crate) fn run(node: &Node, connected: bool) {
+pub(crate) fn run(node: &KadNode, connected: bool) {
     println!("+------------------------------------------------------------+");
     println!("|                   Boson DHT Node Info                      |");
     println!("+------------------------------------------------------------+");
@@ -39,8 +39,8 @@ pub(crate) fn run(node: &Node, connected: bool) {
         if connected { "connected" } else { "disconnected" }
     );
     match node.node_info() {
-        Ok(node_info) => println!("Node Info:      {node_info}"),
-        Err(e) => red_print!("Unable to read node information: {e}"),
+        Some(node_info) => println!("Node Info:      {node_info}"),
+        None => println!("Node Info:      (No info available)"),
     }
     println!("Data Directory: {}", node.options().data_dir());
     println!("Listen Port:    {}", node.options().port());

@@ -51,18 +51,22 @@ pub use boson_active_proxy_client as active_proxy;
 #[cfg(feature = "messaging")]
 pub use boson_messaging_client as messaging;
 
-// The public API of the single rboson crate (`boson::Id`, `boson::dht::Node`, `boson::did`, ...),
-// kept so applications written against it build unchanged.
+// Common API types are available at the facade root.
 pub use boson_api::{
+    connection_status::{self, ConnectionStatus},
+    connection_status_listener::{self, ConnectionStatusListener, ListenerRegistration},
     crypto_identity::{self, CryptoIdentity},
     cryptobox::{self, CryptoBox},
     errors::{self, Error, Result},
     id::{self, Id, DID_PREFIX},
     identity::{self, Identity},
+    lookup_option::{self, LookupOption},
     network::{self, Network},
+    node::{self, Node},
     node_info::{self, NodeInfo},
     peer_info::{self, PeerBuilder, PeerInfo},
     signature::{self, Signature},
+    subscription::{self, Subscription, SubscriptionListener},
     value::{self, EncryptedBuilder, ImmutableBuilder, SignedBuilder, Value},
 };
 pub use boson_api::{as_ms, as_secs, elapsed_ms, locked, unwrap, unwrap_mut};
@@ -82,11 +86,10 @@ pub use boson_identifier::{
 };
 
 #[cfg(feature = "dht")]
-pub use boson_dht::{
-    connection_status::{self, ConnectionStatus},
-    connection_status_listener::{self, ConnectionStatusListener},
-    node::{self, Node},
-};
+pub use boson_dht::KadNode;
+
+#[cfg(feature = "higgs")]
+pub use boson_higgs::HiggsNode;
 
 #[cfg(feature = "active-proxy")]
 #[doc(hidden)]

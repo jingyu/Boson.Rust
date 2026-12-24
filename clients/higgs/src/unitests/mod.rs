@@ -1,4 +1,4 @@
-// Copyright (c) 2023 -      bosonnetwork.io
+// Copyright (c) 2026 -      bosonnetwork.io
 //
 // Permission is hereby granted, free of charge, to any person obtaining a copy
 // of this software and associated documentation files (the "Software"), to deal
@@ -18,23 +18,5 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-use std::fmt;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LookupOption {
-    Local,
-    Arbitrary,
-    Optimistic,
-    Conservative,
-}
-
-impl fmt::Display for LookupOption {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str(match *self {
-            LookupOption::Local => "Local",
-            LookupOption::Arbitrary => "Arbitrary",
-            LookupOption::Optimistic => "Optimistic",
-            LookupOption::Conservative => "Conservative",
-        })
-    }
-}
+mod test_gateway;
+mod test_node;

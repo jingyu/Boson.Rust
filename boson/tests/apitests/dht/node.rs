@@ -22,8 +22,8 @@ use crate::{create_random_bytes, remove_working_path};
 use boson::{
     core::{ImmutableBuilder as ValueBuilder, PeerBuilder, Result},
     cryptobox::{CryptoBox, Nonce},
-    dht::{Node, NodeOptions},
-    signature,
+    dht::{KadNode, NodeOptions},
+    signature, Identity, LookupOption, Node,
 };
 use serial_test::serial;
 use std::{fs, ops::Deref, sync::Arc, time::Duration};
@@ -59,7 +59,7 @@ fn cleanup_path(input: &str) {
     remove_working_path(input);
 }
 
-fn create_node(port: u16, path: &str) -> Result<Arc<Node>> {
+fn create_node(port: u16, path: &str) -> Result<Arc<KadNode>> {
     let private_key = signature::KeyPair::random().private_key().to_hexstr();
     let config_path = format!("{path}/node.yaml");
     let yaml = format!(
@@ -72,7 +72,7 @@ fn create_node(port: u16, path: &str) -> Result<Arc<Node>> {
 
     fs::write(&config_path, yaml)?;
     let options = NodeOptions::load(&config_path).unwrap();
-    Ok(Node::new(options)?)
+    Ok(KadNode::new(options)?)
 }
 
 #[cfg(test)]
@@ -281,7 +281,7 @@ mod tests {
         assert_eq!(node3.is_running(), true);
 
         let result = tokio::join!(
-            node1.find_node(node2.id(), None),
+            node1.find_node(node2.id(), Some(LookupOption::Conservative)),
             node2.find_node(node3.id(), None)
         );
 
@@ -603,7 +603,7 @@ mod tests {
         let _ = tokio::join!(node1.store_value(&value, -1, false),);
 
         let value_id = value.id();
-        let result = node1.value(value_id);
+        let result = node1.get_value(&value_id).await;
         match result {
             Ok(Some(v)) => {
                 assert_eq!(v.id(), value_id);
@@ -653,7 +653,7 @@ mod tests {
         let _ = tokio::join!(node1.announce_peer(&peer, -1, false));
 
         let peer_id = peer.id().clone();
-        let result = node1.peer(peer_id.clone(), peer.fingerprint()).await;
+        let result = node1.get_peer(&peer_id, peer.fingerprint()).await;
         match result {
             Ok(Some(v)) => {
                 assert_eq!(v.id(), &peer_id);
@@ -701,21 +701,11 @@ mod tests {
             .build()
             .expect("Failed to build immutable value");
 
-        let _ = tokio::join!(node1.store_value(&value, -1, false));
-
+        node1.store_value(&value, -1, false).await.unwrap();
         let value_id = value.id();
-        let result = node1.remove_value(value_id.clone());
-        match result {
-            Ok(_) => assert!(true),
-            Err(e) => panic!("remove value error: {}", e),
-        }
-
-        let result = node1.value(value_id);
-        match result {
-            Ok(Some(_)) => assert!(false),
-            Ok(_) => assert!(true),
-            Err(e) => panic!("get value error: {}", e),
-        }
+        assert!(node1.remove_value(&value_id).await.unwrap());
+        assert!(!node1.remove_value(&value_id).await.unwrap());
+        assert!(node1.get_value(&value_id).await.unwrap().is_none());
 
         let _ = tokio::join!(node1.stop(), node2.stop(), node3.stop(),);
 
@@ -753,21 +743,12 @@ mod tests {
             .build()
             .expect("Failed to build peer");
 
-        let _ = tokio::join!(node1.announce_peer(&peer, -1, false));
-
-        let peer_id = peer.id().clone();
-        let result = node1.remove_peer(peer_id.clone(), peer.fingerprint()).await;
-        match result {
-            Ok(_) => assert!(true),
-            Err(e) => panic!("remove peer error: {}", e),
-        }
-
-        let result = node1.peer(peer_id, peer.fingerprint()).await;
-        match result {
-            Ok(Some(_)) => assert!(false),
-            Ok(_) => assert!(true),
-            Err(e) => panic!("get peer error: {}", e),
-        }
+        node1.announce_peer(&peer, -1, false).await.unwrap();
+        let peer_id = peer.id();
+        let fingerprint = peer.fingerprint();
+        assert!(node1.remove_peer(peer_id, fingerprint).await.unwrap());
+        assert!(!node1.remove_peer(peer_id, fingerprint).await.unwrap());
+        assert!(node1.get_peer(peer_id, fingerprint).await.unwrap().is_none());
 
         let _ = tokio::join!(node1.stop(), node2.stop(), node3.stop(),);
         remove_working_path(&path1);

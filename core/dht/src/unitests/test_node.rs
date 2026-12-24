@@ -23,12 +23,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use crate::{
-    {Node, NodeOptions},
-};
-use boson_api::{
-    signature::KeyPair,
-};
+use crate::{KadNode, NodeOptions};
+use boson_api::{errors::NotImplemented, signature::KeyPair, Identity, Node, PeerInfo, Value};
 
 #[cfg(test)]
 mod tests {
@@ -49,8 +45,7 @@ mod tests {
             .with_host4("127.0.0.1")
             .with_port(39111)
             .with_data_dir(data_dir.to_str().unwrap());
-        let node = Node::new(options).unwrap();
-
+        let node = KadNode::new(options).unwrap();
         let (first, second) = tokio::join!(node.start(), node.start());
         assert_ne!(first.is_ok(), second.is_ok());
         assert!(node.is_running());
@@ -68,9 +63,27 @@ mod tests {
             .with_host4("127.0.0.1")
             .with_port(39112)
             .with_data_dir(data_dir.to_str().unwrap());
-        let node = Node::new(options).unwrap();
+        let node = KadNode::new(options).unwrap();
 
-        assert!(node.node_info().is_err());
+        let ni = node.node_info();
+        assert!(ni.is_none());
+
+        fs::remove_dir_all(data_dir).unwrap();
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn subscriptions_return_not_implemented() {
+        let data_dir =
+            std::env::temp_dir().join(format!("boson-node-subscriptions-{}", std::process::id()));
+        let options = NodeOptions::new(KeyPair::random().into_private_key())
+            .with_host4("127.0.0.1")
+            .with_data_dir(data_dir.to_str().unwrap());
+        let node = KadNode::new(options).unwrap();
+
+        let value = node.subscribe_value(node.id(), -1, |_: &Value| {}).await;
+        let peer = node.subscribe_peer(node.id(), |_: &PeerInfo| {}).await;
+        assert!(matches!(value, Err(error) if error.is::<NotImplemented>()));
+        assert!(matches!(peer, Err(error) if error.is::<NotImplemented>()));
 
         fs::remove_dir_all(data_dir).unwrap();
     }

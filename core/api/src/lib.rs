@@ -20,30 +20,40 @@
 
 #![allow(missing_docs)]
 
+pub mod connection_status;
+pub mod connection_status_listener;
 pub mod crypto_context;
 pub mod crypto_identity;
 pub mod errors;
 pub mod id;
 pub mod identity;
 pub mod logger;
+pub mod lookup_option;
 pub mod network;
+pub mod node;
 pub mod node_info;
 pub mod peer_info;
+pub mod subscription;
 pub mod value;
 pub mod version;
 
 pub use boson_crypto::{cryptobox, hash, key_derivation, random, signature};
 
 pub use crate::{
+    connection_status::ConnectionStatus,
+    connection_status_listener::{ConnectionStatusListener, ListenerRegistration},
     cryptobox::CryptoBox,
     crypto_identity::CryptoIdentity,
     errors::{Error, Result, *},
     id::{Id, DID_PREFIX},
     identity::Identity,
+    lookup_option::LookupOption,
     network::Network,
+    node::Node,
     node_info::NodeInfo,
     peer_info::{PeerBuilder, PeerInfo},
     signature::Signature,
+    subscription::{Subscription, SubscriptionListener},
     value::{EncryptedBuilder, ImmutableBuilder, SignedBuilder, Value},
     crypto_context::CryptoContext,
 };

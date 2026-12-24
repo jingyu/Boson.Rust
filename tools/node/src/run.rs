@@ -18,7 +18,10 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-use boson::{dht::NodeOptions, signature, Id, Node, NodeInfo};
+use boson::{
+    dht::{KadNode, NodeOptions},
+    signature, Id, Identity, Node, NodeInfo,
+};
 use get_if_addrs::get_if_addrs;
 use std::{
     fs,
@@ -227,7 +230,7 @@ pub(crate) async fn run(args: Vec<String>) {
         .with_log_level(log_level)
         .with_bootstrap_nodes(bootstrap_nodes);
 
-    let node = match Node::new(options) {
+    let node = match KadNode::new(options) {
         Ok(node) => node,
         Err(e) => {
             eprintln!("Creating DHT node failed: {e}");

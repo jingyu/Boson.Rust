@@ -20,26 +20,25 @@
 
 use std::{sync::Arc, time::SystemTime};
 
-use boson_api::{Id, Result};
-use boson_dht::{LookupOption, Node};
+use boson_api::{Id, LookupOption, Node, Result};
 
 use super::{Card, ResolutionMetadata, ResolutionOptions, ResolutionResult, Resolver};
 
-pub struct DHTResolver {
-    node: Arc<Node>,
+pub struct DHTResolver<N> {
+    node: Arc<N>,
 }
 
-impl DHTResolver {
-    pub fn new(node: Arc<Node>) -> Self {
+impl<N> DHTResolver<N> {
+    pub fn new(node: Arc<N>) -> Self {
         Self { node }
     }
 
-    pub fn node(&self) -> &Arc<Node> {
+    pub fn node(&self) -> &Arc<N> {
         &self.node
     }
 }
 
-impl Resolver for DHTResolver {
+impl<N: Node> Resolver for DHTResolver<N> {
     async fn resolve<'a>(
         &'a self,
         id: &'a Id,
@@ -50,7 +49,11 @@ impl Resolver for DHTResolver {
         } else {
             LookupOption::Optimistic
         };
-        let value = self.node.find_value(id, -1, Some(lookup)).await?;
+        let value = self
+            .node
+            .find_value(id, -1, Some(lookup))
+            .await
+            .map_err(Into::into)?;
         let Some(value) = value else {
             return Ok(ResolutionResult::not_found());
         };

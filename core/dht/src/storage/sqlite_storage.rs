@@ -217,10 +217,8 @@ impl DataStorage for SqliteStorage {
             .map_err(db_err)
     }
 
-    fn remove_value(&mut self, id: &Id) -> Result<()> {
-        remove_value(self.conn(), id.as_bytes())
-            .map(|_| ())
-            .map_err(db_err)
+    fn remove_value(&mut self, id: &Id) -> Result<bool> {
+        remove_value(self.conn(), id.as_bytes()).map_err(db_err)
     }
 
     // ── peers ───
@@ -318,15 +316,11 @@ impl DataStorage for SqliteStorage {
             .map_err(db_err)
     }
 
-    fn remove_peer(&mut self, id: &Id, fingerprint: u64) -> Result<()> {
-        remove_peer(self.conn(), id.as_bytes(), fingerprint as i64)
-            .map(|_| ())
-            .map_err(db_err)
+    fn remove_peer(&mut self, id: &Id, fingerprint: u64) -> Result<bool> {
+        remove_peer(self.conn(), id.as_bytes(), fingerprint as i64).map_err(db_err)
     }
 
-    fn remove_peers(&mut self, id: &Id) -> Result<()> {
-        remove_peers_by_id(self.conn(), id.as_bytes())
-            .map(|_| ())
-            .map_err(db_err)
+    fn remove_peers(&mut self, id: &Id) -> Result<bool> {
+        remove_peers_by_id(self.conn(), id.as_bytes()).map_err(db_err)
     }
 }

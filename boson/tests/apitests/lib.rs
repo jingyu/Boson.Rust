@@ -42,6 +42,12 @@ mod dht {
 }
 
 #[cfg(test)]
+mod higgs {
+    mod client;
+    mod identity;
+}
+
+#[cfg(test)]
 mod activeproxy {
     mod client;
     mod options;

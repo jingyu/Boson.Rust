@@ -29,9 +29,9 @@ use std::{
 
 use boson::{
     core::logger,
-    dht::{ConnectionStatus, ConnectionStatusListener, Node, NodeOptions},
+    dht::{KadNode, NodeOptions},
     signature::PrivateKey,
-    Network,
+    ConnectionStatus, ConnectionStatusListener, Network, Node,
 };
 use log::{debug, info, warn};
 
@@ -212,7 +212,7 @@ fn use_ui_log_output(shell_ui: &ui::ShellUi) {
 
 async fn execute_command(
     matches: ArgMatches,
-    node: &Node,
+    node: &KadNode,
     node_private_key: &PrivateKey,
     readiness: &ConnectionReadiness,
 ) {
@@ -280,7 +280,7 @@ pub(crate) async fn run(opts: Options) {
 
     // Temporarily disable log console during Node::new so raw output does not escape before redirection
     let node_options_for_init = node_options.clone().with_log_console(false);
-    let node = match Node::new(node_options_for_init) {
+    let node = match KadNode::new(node_options_for_init) {
         Ok(node) => node,
         Err(e) => {
             shell_ui.result(format!("Creating node failed: {e}"));
@@ -296,7 +296,7 @@ pub(crate) async fn run(opts: Options) {
         logger::enable_console_output();
     }
 
-    node.add_listener(DefaultConnectionStatusListener {
+    let _registration = node.add_connection_status_listener(DefaultConnectionStatusListener {
         readiness: readiness.clone(),
     });
     if let Err(e) = node.start().await {

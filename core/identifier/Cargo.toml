@@ -17,7 +17,6 @@ categories.workspace = true
 [dependencies]
 boson-crypto.workspace = true
 boson-api.workspace = true
-boson-dht.workspace = true
 hex.workspace = true
 indexmap.workspace = true
 serde.workspace = true

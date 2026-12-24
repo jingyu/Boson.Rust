@@ -21,19 +21,21 @@
 use futures::{stream::FuturesUnordered, StreamExt};
 use log::{debug, info, warn};
 use std::{
+    convert::Infallible,
     fs,
     fs::File,
     io::Write,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, Weak},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, Weak,
+    },
     time::{Duration, SystemTime},
 };
 use tokio::task;
 
 use crate::{
     cached_identity::CachedIdentity,
-    connection_status::ConnectionStatus,
-    connection_status_listener::ConnectionStatusListener,
     dht_verticle::{self, VerticleClient as DHTVerticleClient},
     eligible_peers::EligiblePeers,
     eligible_value::EligibleValue,
@@ -44,14 +46,14 @@ use crate::{
         sqlite_storage::SqliteStorage,
     },
     token_manager::TokenManager,
-    LookupOption, NodeOptions,
-    version,
+    version, NodeOptions,
 };
 use boson_api::{
     logger,
-    errors::{ArgumentError, IOError, Result, StateError},
-    signature, BoxHandler, CryptoContext, CryptoIdentity, Id, Identity, Network, NodeInfo,
-    PeerInfo, Value,
+    errors::{ArgumentError, IOError, NotImplemented, Result, StateError},
+    signature, BoxHandler, ConnectionStatus, ConnectionStatusListener, CryptoContext,
+    CryptoIdentity, Id, Identity, ListenerRegistration, LookupOption, Network, Node, NodeInfo,
+    PeerInfo, SubscriptionListener, Value,
 };
 
 const MAX_PEER_AGE: Duration = Duration::from_millis(120 * 60 * 1000); // 2 hours in milliseconds
@@ -60,7 +62,8 @@ const MAX_VALUE_AGE: Duration = Duration::from_millis(120 * 60 * 1000); // 2 hou
 const RE_ANNOUNCE_INTERVAL: u64 = 5 * 60 * 1000; // 5 minutes in milliseconds
 const STORAGE_EXPIRE_INTERVAL: u64 = 10 * 60 * 1000; // 10 minutes in milliseconds
 
-pub struct Node {
+/// Embedded DHT node implementing the shared [`Node`] operations.
+pub struct KadNode {
     options: NodeOptions,
     identity: CachedIdentity,
 
@@ -73,7 +76,7 @@ pub struct Node {
 
     running: Mutex<bool>,
     lifecycle: tokio::sync::Mutex<()>,
-    listeners: Arc<Mutex<Vec<Arc<dyn ConnectionStatusListener>>>>,
+    listeners: Arc<ConnectionStatusListeners>,
 
     timer_verticle: Mutex<Option<Arc<node_verticle::VerticleClient>>>,
 
@@ -82,7 +85,7 @@ pub struct Node {
     weak: Weak<Self>,
 }
 
-impl Node {
+impl KadNode {
     pub fn new(options: NodeOptions) -> Result<Arc<Self>> {
         Self::check_options(&options)?;
 
@@ -361,11 +364,16 @@ impl Node {
         self.storage.lock().unwrap().close();
     }
 
-    pub fn add_listener(&self, listener: impl ConnectionStatusListener + 'static) {
-        self.listeners.lock().unwrap().push(Arc::new(listener));
+    pub fn options(&self) -> &NodeOptions {
+        &self.options
     }
+}
 
-    pub async fn start(&self) -> Result<()> {
+impl Node for KadNode {
+    type Error = boson_api::Error;
+    type Subscription = Infallible;
+
+    async fn start(&self) -> Result<()> {
         let _lifecycle = self.lifecycle.lock().await;
         if self.is_running() {
             return Err(StateError::new("KadNode is already running."));
@@ -444,7 +452,7 @@ impl Node {
         Ok(())
     }
 
-    pub async fn stop(&self) -> Result<()> {
+    async fn stop(&self) -> Result<()> {
         let _lifecycle = self.lifecycle.lock().await;
 
         debug!("Kademlia node is stopping ....");
@@ -461,49 +469,56 @@ impl Node {
         Ok(())
     }
 
-    pub fn options(&self) -> &NodeOptions {
-        &self.options
-    }
+    fn node_info(&self) -> Option<NodeInfo> {
+        if !self.is_running() {
+            return None;
+        }
 
-    pub fn id(&self) -> &Id {
-        self.identity.id()
-    }
-
-    pub fn node_info(&self) -> Result<NodeInfo> {
         let dht4 = self.dht4.lock().unwrap().clone();
         let dht6 = self.dht6.lock().unwrap().clone();
-
-        if let Some(dht) = dht4 {
-            return Ok(dht.ni());
-        }
-        if let Some(dht) = dht6 {
-            return Ok(dht.ni());
+        let addr4 = dht4.and_then(|dht| dht.ni().address4().copied());
+        let addr6 = dht6.and_then(|dht| dht.ni().address6().copied());
+        if addr4.is_none() && addr6.is_none() {
+            return None;
         }
 
-        Err(StateError::new("KadNode is not running"))
+        NodeInfo::with_addresses(*self.id(), addr4, addr6).ok()
     }
 
-    pub fn version(&self) -> String {
+    fn version(&self) -> String {
         version::format_version(version::ver())
     }
 
-    pub fn set_default_lookup_option(&self, option: LookupOption) {
+    fn set_default_lookup_option(&self, option: LookupOption) {
         *self.lookup_option.lock().unwrap() = option;
     }
 
-    pub fn default_lookup_option(&self) -> LookupOption {
+    fn default_lookup_option(&self) -> LookupOption {
         self.lookup_option.lock().unwrap().clone()
     }
 
-    pub fn is_running(&self) -> bool {
+    fn add_connection_status_listener(
+        &self,
+        listener: impl ConnectionStatusListener + 'static,
+    ) -> impl ListenerRegistration + 'static {
+        let entry: Arc<RegisteredConnectionStatusListener> =
+            Arc::new(RegisteredConnectionStatusListener {
+                closed: AtomicBool::new(false),
+                listener,
+            });
+        let registration = KadListenerRegistration {
+            entry: Some(Arc::downgrade(&entry)),
+            listeners: Arc::downgrade(&self.listeners),
+        };
+        self.listeners.lock().unwrap().push(entry);
+        registration
+    }
+
+    fn is_running(&self) -> bool {
         *self.running.lock().unwrap()
     }
 
-    pub async fn bootstrap_one(&self, node: &NodeInfo) -> Result<()> {
-        self.bootstrap(&[node.clone()]).await
-    }
-
-    pub async fn bootstrap(&self, nodes: &[NodeInfo]) -> Result<()> {
+    async fn bootstrap(&self, nodes: &[NodeInfo]) -> Result<()> {
         self.check_running()?;
 
         let cb = async move |dht: Option<Arc<DHTVerticleClient>>| {
@@ -526,7 +541,7 @@ impl Node {
         Ok(())
     }
 
-    pub async fn find_node(
+    async fn find_node(
         &self,
         target: &Id,
         lookup_option: Option<LookupOption>,
@@ -572,7 +587,7 @@ impl Node {
         }
     }
 
-    pub async fn find_value(
+    async fn find_value(
         &self,
         value_id: &Id,
         expected_seq: i32,
@@ -636,7 +651,7 @@ impl Node {
         Ok(ev.value())
     }
 
-    pub async fn find_peer(
+    async fn find_peer(
         &self,
         peer_id: &Id,
         expected_seq: i32,
@@ -710,7 +725,7 @@ impl Node {
         Ok(ep.peers())
     }
 
-    pub async fn store_value(
+    async fn store_value(
         &self,
         value: &Value,
         expected_seq: i32,
@@ -776,7 +791,7 @@ impl Node {
         Ok(())
     }
 
-    pub async fn announce_peer(
+    async fn announce_peer(
         &self,
         peer: &PeerInfo,
         expected_seq: i32,
@@ -842,66 +857,59 @@ impl Node {
         Ok(())
     }
 
-    pub fn value(&self, value_id: Id) -> Result<Option<Value>> {
+    async fn subscribe_value(
+        &self,
+        _id: &Id,
+        _known_seq: i32,
+        _listener: impl SubscriptionListener<Value> + 'static,
+    ) -> Result<Infallible> {
+        Err(NotImplemented::new(
+            "DHT value subscriptions are not implemented",
+        ))
+    }
+
+    async fn subscribe_peer(
+        &self,
+        _id: &Id,
+        _listener: impl SubscriptionListener<PeerInfo> + 'static,
+    ) -> Result<Infallible> {
+        Err(NotImplemented::new(
+            "DHT peer subscriptions are not implemented",
+        ))
+    }
+
+    async fn get_value(&self, id: &Id) -> Result<Option<Value>> {
         self.check_running()?;
-        boson_api::locked!(self.storage).get_value(&value_id)
+        boson_api::locked!(self.storage).get_value(id)
     }
 
-    pub fn remove_value(&self, value_id: Id) -> Result<()> {
+    async fn remove_value(&self, id: &Id) -> Result<bool> {
         self.check_running()?;
-        boson_api::locked!(self.storage).remove_value(&value_id)
+        boson_api::locked!(self.storage).remove_value(id)
     }
 
-    pub async fn peers(&self, peer_id: Id) -> Result<Vec<PeerInfo>> {
+    async fn get_peers(&self, id: &Id) -> Result<Vec<PeerInfo>> {
         self.check_running()?;
-        boson_api::locked!(self.storage).get_peers(&peer_id)
+        boson_api::locked!(self.storage).get_peers(id)
     }
 
-    pub async fn remove_peers(&self, peer_id: Id) -> Result<()> {
+    async fn remove_peers(&self, id: &Id) -> Result<bool> {
         self.check_running()?;
-        boson_api::locked!(self.storage).remove_peers(&peer_id)
+        boson_api::locked!(self.storage).remove_peers(id)
     }
 
-    pub async fn peer(&self, peer_id: Id, finger_print: u64) -> Result<Option<PeerInfo>> {
+    async fn get_peer(&self, id: &Id, fingerprint: u64) -> Result<Option<PeerInfo>> {
         self.check_running()?;
-        boson_api::locked!(self.storage).get_peer(&peer_id, finger_print)
+        boson_api::locked!(self.storage).get_peer(id, fingerprint)
     }
 
-    pub async fn remove_peer(&self, peer_id: Id, finger_print: u64) -> Result<()> {
+    async fn remove_peer(&self, id: &Id, fingerprint: u64) -> Result<bool> {
         self.check_running()?;
-        boson_api::locked!(self.storage).remove_peer(&peer_id, finger_print)
-    }
-
-    pub fn sign(&self, data: &[u8]) -> Result<Vec<u8>> {
-        Identity::sign(self, data)
-    }
-
-    pub fn sign_into(&self, data: &[u8], signature: &mut [u8]) -> Result<usize> {
-        Identity::sign_into(self, data, signature)
-    }
-
-    pub fn verify(&self, data: &[u8], signature: &[u8]) -> Result<bool> {
-        Identity::verify(self, data, signature)
-    }
-
-    pub fn encrypt(&self, receiver: &Id, data: &[u8]) -> Result<Vec<u8>> {
-        Identity::encrypt(self, receiver, data)
-    }
-
-    pub fn encrypt_into(&self, receiver: &Id, data: &[u8], cipher: &mut [u8]) -> Result<usize> {
-        Identity::encrypt_into(self, receiver, data, cipher)
-    }
-
-    pub fn decrypt(&self, sender: &Id, data: &[u8]) -> Result<Vec<u8>> {
-        Identity::decrypt(self, sender, data)
-    }
-
-    pub fn decrypt_into(&self, sender: &Id, data: &[u8], plain: &mut [u8]) -> Result<usize> {
-        Identity::decrypt_into(self, sender, data, plain)
+        boson_api::locked!(self.storage).remove_peer(id, fingerprint)
     }
 }
 
-impl Identity for Node {
+impl Identity for KadNode {
     fn id(&self) -> &Id {
         self.identity.id()
     }
@@ -1039,8 +1047,52 @@ fn check_peer_validity(old: &PeerInfo, new: &PeerInfo, expected_seq: i32) -> Res
     Ok(())
 }
 
+type ConnectionStatusListeners = Mutex<Vec<Arc<RegisteredConnectionStatusListener>>>;
+
+struct RegisteredConnectionStatusListener<L: ?Sized = dyn ConnectionStatusListener> {
+    closed: AtomicBool,
+    listener: L,
+}
+
+struct KadListenerRegistration {
+    entry: Option<Weak<RegisteredConnectionStatusListener>>,
+    listeners: Weak<ConnectionStatusListeners>,
+}
+
+impl ListenerRegistration for KadListenerRegistration {
+    fn close(&mut self) {
+        let Some(entry) = self.entry.take().and_then(|entry| entry.upgrade()) else {
+            return;
+        };
+        entry.closed.store(true, Ordering::Release);
+        if let Some(listeners) = self.listeners.upgrade() {
+            listeners
+                .lock()
+                .unwrap()
+                .retain(|registered| !Arc::ptr_eq(registered, &entry));
+        }
+    }
+}
+
+impl Drop for KadListenerRegistration {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
 struct DefaultConnectionStatusListener {
-    listeners: Arc<Mutex<Vec<Arc<dyn ConnectionStatusListener>>>>,
+    listeners: Arc<ConnectionStatusListeners>,
+}
+
+impl DefaultConnectionStatusListener {
+    fn notify(&self, notify: impl Fn(&dyn ConnectionStatusListener)) {
+        let listeners = self.listeners.lock().unwrap().clone();
+        for entry in listeners {
+            if !entry.closed.load(Ordering::Acquire) {
+                notify(&entry.listener);
+            }
+        }
+    }
 }
 
 impl ConnectionStatusListener for DefaultConnectionStatusListener {
@@ -1054,30 +1106,95 @@ impl ConnectionStatusListener for DefaultConnectionStatusListener {
             "Connection status changed for DHT{{{}}}: {}->{}",
             network, old_status, new_status
         );
-        let listeners = self.listeners.lock().unwrap().clone();
-        for l in listeners {
-            l.status_changed(network, new_status, old_status);
-        }
+        self.notify(|listener| listener.status_changed(network, new_status, old_status));
     }
     fn connecting(&self, network: Network) {
         info!("Connecting to DHT{{{}}}...", network);
-        let listeners = self.listeners.lock().unwrap().clone();
-        for l in listeners {
-            l.connecting(network);
-        }
+        self.notify(|listener| listener.connecting(network));
     }
     fn connected(&self, network: Network) {
         info!("Connected to DHT{{{}}}.", network);
-        let listeners = self.listeners.lock().unwrap().clone();
-        for l in listeners {
-            l.connected(network);
-        }
+        self.notify(|listener| listener.connected(network));
     }
     fn disconnected(&self, network: Network) {
         info!("Disconnected from DHT{{{}}}.", network);
-        let listeners = self.listeners.lock().unwrap().clone();
-        for l in listeners {
-            l.disconnected(network);
+        self.notify(|listener| listener.disconnected(network));
+    }
+}
+
+#[cfg(test)]
+mod listener_tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    struct CountingListener(Arc<AtomicUsize>);
+
+    impl ConnectionStatusListener for CountingListener {
+        fn connected(&self, _: Network) {
+            self.0.fetch_add(1, Ordering::Relaxed);
         }
+    }
+
+    fn create_node() -> (Arc<KadNode>, PathBuf) {
+        let unique = SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let data_dir = std::env::temp_dir().join(format!("boson-node-listeners-{unique}"));
+        let options = NodeOptions::new(signature::KeyPair::random().into_private_key())
+            .with_host4("127.0.0.1")
+            .with_data_dir(data_dir.to_str().unwrap());
+        (KadNode::new(options).unwrap(), data_dir)
+    }
+
+    #[test]
+    fn closing_and_dropping_detach_registrations_independently() {
+        let (node, data_dir) = create_node();
+        let dispatcher = DefaultConnectionStatusListener {
+            listeners: node.listeners.clone(),
+        };
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut first = node.add_connection_status_listener(CountingListener(calls.clone()));
+        let second = node.add_connection_status_listener(CountingListener(calls.clone()));
+
+        dispatcher.connected(Network::IPv4);
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+
+        first.close();
+        first.close();
+        dispatcher.connected(Network::IPv6);
+        assert_eq!(calls.load(Ordering::Relaxed), 3);
+
+        drop(second);
+        dispatcher.connected(Network::IPv4);
+        assert_eq!(calls.load(Ordering::Relaxed), 3);
+        assert!(node.listeners.lock().unwrap().is_empty());
+        fs::remove_dir_all(data_dir).unwrap();
+    }
+
+    #[test]
+    fn closing_during_dispatch_skips_the_pending_callback() {
+        struct CloseNext<R>(Arc<Mutex<Option<R>>>);
+
+        impl<R: ListenerRegistration> ConnectionStatusListener for CloseNext<R> {
+            fn connected(&self, _: Network) {
+                self.0.lock().unwrap().as_mut().unwrap().close();
+            }
+        }
+
+        let (node, data_dir) = create_node();
+        let dispatcher = DefaultConnectionStatusListener {
+            listeners: node.listeners.clone(),
+        };
+        let pending = Arc::new(Mutex::new(None));
+        let _first = node.add_connection_status_listener(CloseNext(pending.clone()));
+        let calls = Arc::new(AtomicUsize::new(0));
+        *pending.lock().unwrap() =
+            Some(node.add_connection_status_listener(CountingListener(calls.clone())));
+
+        dispatcher.connected(Network::IPv4);
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+
+        fs::remove_dir_all(data_dir).unwrap();
     }
 }

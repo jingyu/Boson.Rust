@@ -19,7 +19,7 @@
 // SOFTWARE.
 
 use clap::{arg, ArgMatches, Command};
-use boson::{dht::Node, ImmutableBuilder};
+use boson::{dht::KadNode, ImmutableBuilder, Node};
 
 pub(crate) fn command() -> Command {
     Command::new("value")
@@ -27,12 +27,12 @@ pub(crate) fn command() -> Command {
         .arg(arg!(<VALUE> "Value data (string) to announce"))
 }
 
-pub(crate) async fn run(matches: &ArgMatches, node: &Node) {
+pub(crate) async fn run(matches: &ArgMatches, node: &KadNode) {
     let value = matches.get_one::<String>("VALUE").unwrap();
     announce(node, value).await;
 }
 
-pub(crate) async fn announce(node: &Node, data: &str) {
+pub(crate) async fn announce(node: &KadNode, data: &str) {
     let value = match ImmutableBuilder::new(data.as_bytes()).build() {
         Ok(v) => v,
         Err(e) => {

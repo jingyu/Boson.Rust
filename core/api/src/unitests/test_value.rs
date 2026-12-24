@@ -116,6 +116,25 @@ mod tests {
     }
 
     #[test]
+    fn signed_value_matches_java() {
+        // Java Value.signedBuilder(), Ed25519 test seed [99; 32], sequence 257.
+        let java_value: Value = serde_json::from_str(concat!(
+            r#"{"k":"CJfRUQxyonG6B5mnztsNUqxknbFT89DJdrdrzV9F96mU","seq":"257","#,
+            r#""sig":"zkbtSraWJXDZ9iWRVMIYFboPPnlBbF-H8lZOrw3awsT0Ao5uKQWy2vJZRar0elKOWwkag8-u-6dIh3ssv74xCg","#,
+            r#""v":"SmF2YSB2YWx1ZSBzaWduYXR1cmUgdmVjdG9y"}"#,
+        )).unwrap();
+        let key = signature::KeyPair::try_from_seed(&[99; 32]).unwrap();
+        let rust_value = SignedBuilder::new(b"Java value signature vector")
+            .with_keypair(&key)
+            .with_sequence_number(257)
+            .build()
+            .unwrap();
+        assert!(java_value.is_valid());
+        assert_eq!(rust_value.id(), Id::from(key.public_key()));
+        assert_eq!(rust_value, java_value);
+    }
+
+    #[test]
     fn test_encrypted() {
         let data = crate::random_bytes(32);
         let kp = signature::KeyPair::random();

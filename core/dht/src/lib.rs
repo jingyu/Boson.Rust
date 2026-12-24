@@ -143,13 +143,11 @@ mod storage;
 mod suspicious_node_detector;
 mod token_manager;
 
-pub use boson_api::version;
-pub mod connection_status;
-pub mod connection_status_listener;
 pub mod errors;
-pub mod lookup_option;
 pub mod node;
 pub mod node_options;
+
+pub use boson_api::version;
 
 pub use suspicious_node_detector::{
     DefaultSuspiciousNodeDetector,
@@ -158,10 +156,7 @@ pub use suspicious_node_detector::{
 };
 
 pub use crate::{
-    connection_status::ConnectionStatus,
-    connection_status_listener::ConnectionStatusListener,
-    lookup_option::LookupOption,
-    node::Node,
+    node::KadNode,
     node_options::{NodeOptions, DEFAULT_DHT_PORT},
 };
 

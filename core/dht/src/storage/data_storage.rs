@@ -48,7 +48,7 @@ pub(crate) trait DataStorage: Send {
 
     fn update_value_announced_time(&mut self, _value_id: &Id) -> Result<()>;
 
-    fn remove_value(&mut self, _: &Id) -> Result<()>;
+    fn remove_value(&mut self, _: &Id) -> Result<bool>;
 
     // methods related to peer(s)
     fn put_peer(&mut self, _peer: PeerInfo, _persistent: bool) -> Result<()>;
@@ -97,9 +97,9 @@ pub(crate) trait DataStorage: Send {
 
     fn update_peer_announced_time(&mut self, _: &Id, _: u64) -> Result<()>;
 
-    fn remove_peer(&mut self, _peerid: &Id, _fingerprint: u64) -> Result<()>;
+    fn remove_peer(&mut self, _peerid: &Id, _fingerprint: u64) -> Result<bool>;
 
-    fn remove_peers(&mut self, _peerid: &Id) -> Result<()>;
+    fn remove_peers(&mut self, _peerid: &Id) -> Result<bool>;
 }
 
 pub(crate) fn supports(database_uri: &str) -> bool {

@@ -33,17 +33,18 @@ use log::{debug, error, info, trace, warn};
 use tokio::task;
 
 use boson_api::{
+    ConnectionStatus,
+    ConnectionStatusListener,
     EasyHandler,
     LocalBoxHandler,
     LocalBoxTimerClient as TimerClient,
     errors::{Result, StateError},
     crypto_identity::CryptoIdentity,
     identity::Identity,
-    Id, Network, NodeInfo, PeerInfo, Promise, Value,
+    Id, LookupOption, Network, NodeInfo, PeerInfo, Promise, Value,
 };
 use crate::{
     dht_verticle::VerticleOptions,
-    lookup_option::LookupOption,
     msg::{
         msg::{self, Body, Kind, Method, TxId},
         LookupRequest,
@@ -78,7 +79,6 @@ use crate::{
     },
     token_manager::TokenManager,
     utils::{is_any_unicast, is_bogon},
-    ConnectionStatus, ConnectionStatusListener,
 };
 
 /// Who a request came from, detached from the message so replies can be sent later.

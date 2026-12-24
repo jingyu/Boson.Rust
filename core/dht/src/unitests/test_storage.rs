@@ -204,7 +204,8 @@ mod tests {
         assert_value_roundtrip(&value.unwrap(), &encrypted);
 
         assert!(s.update_value_announced_time(&immutable.id()).is_ok());
-        assert!(s.remove_value(&immutable.id()).is_ok());
+        assert!(s.remove_value(&immutable.id()).unwrap());
+        assert!(!s.remove_value(&immutable.id()).unwrap());
         let rc = s.get_value(&immutable.id());
         assert!(rc.is_ok());
         let value = rc.unwrap();
@@ -351,7 +352,8 @@ mod tests {
         assert!(s
             .update_peer_announced_time(peer.id(), peer.fingerprint())
             .is_ok());
-        assert!(s.remove_peer(peer.id(), peer.fingerprint()).is_ok());
+        assert!(s.remove_peer(peer.id(), peer.fingerprint()).unwrap());
+        assert!(!s.remove_peer(peer.id(), peer.fingerprint()).unwrap());
         let rc = s.get_peer(peer.id(), peer.fingerprint());
         assert!(rc.is_ok());
         let removed_peer = rc.unwrap();
@@ -395,7 +397,8 @@ mod tests {
         let all = rc.unwrap();
         assert_eq!(all.len(), 3);
 
-        assert!(s.remove_peers(p1.id()).is_ok());
+        assert!(s.remove_peers(p1.id()).unwrap());
+        assert!(!s.remove_peers(p1.id()).unwrap());
         let rc = s.get_peers(p1.id());
         assert!(rc.is_ok());
         let peers = rc.unwrap();

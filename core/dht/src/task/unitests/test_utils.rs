@@ -19,13 +19,14 @@
 // SOFTWARE.
 
 use crate::{
-    connection_status_listener::ConnectionStatusListener,
     dht::DHT,
     dht_verticle::VerticleOptions,
     storage::{data_storage::DataStorage, sqlite_storage::SqliteStorage},
     token_manager::TokenManager,
 };
-use boson_api::{CryptoIdentity, LocalBoxTimerClient, LocalBoxTimerCmd, Network};
+use boson_api::{
+    ConnectionStatusListener, CryptoIdentity, LocalBoxTimerClient, LocalBoxTimerCmd, Network,
+};
 use std::{
     rc::Rc,
     sync::{Arc, Mutex},

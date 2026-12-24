@@ -40,7 +40,6 @@ boson-messaging-client = { path = "clients/messaging", version = "0.1.0" }
 boson-tools-common = { path = "tools/common", version = "0.1.0" }
 
 # Third-party crates: the only place their versions are set.
-async-trait = "0.1"
 base64 = "0.22.1"
 blake2b_simd = "1.0.3"
 bs58 = "0.5.0"
@@ -51,6 +50,7 @@ diesel = { version = "2.2.3", features = ["sqlite"] }
 futures = "0.3"
 get_if_addrs = "0.5.3"
 hex = "0.4"
+httpdate = "1"
 indexmap = "2.13.0"
 libc = "0.2.151"
 libsodium-rs = "0.3.0"
