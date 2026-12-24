@@ -131,7 +131,7 @@ impl CryptoContext {
         *last_nonce = Some(nonce.clone());
 
         let cipher = &cipher[Nonce::BYTES..];
-        self.crypto_box.decrypt_into(cipher, plain, &nonce)
+        Ok(self.crypto_box.decrypt_into(cipher, plain, &nonce)?)
     }
 
     /// Clears the last peer nonce, allowing it to be received again.

@@ -27,7 +27,7 @@
 use libsodium_rs::crypto_kdf;
 use static_assertions::const_assert;
 
-use crate::errors::{ArgumentError, CryptoError, Result};
+use crate::{Error, Result};
 
 /// Length in bytes of the master key.
 pub const MASTER_KEY_BYTES: usize = 32;
@@ -47,8 +47,9 @@ const_assert!(MAX_SUBKEY_BYTES == crypto_kdf::BYTES_MAX);
 ///
 /// # Errors
 ///
-/// Returns an `ArgumentError` if `master_key`, `context`, or `sub_key_length` is out of range,
-/// or a `CryptoError` if libsodium key derivation fails.
+/// Returns [`Error::InvalidLength`] or [`Error::InvalidLengthRange`] if `master_key`, `context`,
+/// or `sub_key_length` is out of range, or [`Error::KeyDerivationFailed`] if libsodium key
+/// derivation fails.
 pub fn derive_key(
     master_key: &[u8],
     sub_key_id: u64,
@@ -57,28 +58,28 @@ pub fn derive_key(
 ) -> Result<Vec<u8>> {
     check_master_key(master_key)?;
     if context.len() != CONTEXT_BYTES {
-        return Err(ArgumentError::new(format!(
-            "Invalid context size: expected {CONTEXT_BYTES} bytes, got {}",
-            context.len()
-        )));
+        return Err(Error::InvalidLength {
+            what: "KDF context",
+            expected: CONTEXT_BYTES,
+            actual: context.len(),
+        });
     }
     check_subkey_length(sub_key_length)?;
 
     crate::ensure_init();
-    let key = crypto_kdf::Key::from_slice(master_key)
-        .map_err(|_| CryptoError::new("Key derivation failed"))?;
+    let key = crypto_kdf::Key::from_slice(master_key).map_err(|_| Error::KeyDerivationFailed)?;
     crypto_kdf::derive_from_key(sub_key_length, sub_key_id, context, &key)
-        .map_err(|_| CryptoError::new("Key derivation failed"))
+        .map_err(|_| Error::KeyDerivationFailed)
 }
 
 /// Reduces a context string to the fixed 8-byte KDF context, as Java does.
 ///
 /// # Errors
 ///
-/// Returns an `ArgumentError` if `context` is empty.
+/// Returns [`Error::InvalidInput`] if `context` is empty.
 pub fn context_bytes(context: &str) -> Result<[u8; CONTEXT_BYTES]> {
     if context.is_empty() {
-        return Err(ArgumentError::new("context must not be empty"));
+        return Err(Error::InvalidInput("KDF context must not be empty"));
     }
     let digest = crate::hash::sha256(context.as_bytes());
     let mut output = [0u8; CONTEXT_BYTES];
@@ -92,8 +93,9 @@ pub fn context_bytes(context: &str) -> Result<[u8; CONTEXT_BYTES]> {
 ///
 /// # Errors
 ///
-/// Returns an `ArgumentError` if `master_key` has invalid length, `context` is empty, or
-/// `sub_key_length` is out of range, or a `CryptoError` if derivation fails.
+/// Returns [`Error::InvalidLength`] if `master_key` has invalid length, [`Error::InvalidInput`]
+/// if `context` is empty, [`Error::InvalidLengthRange`] if `sub_key_length` is out of range, or
+/// [`Error::KeyDerivationFailed`] if derivation fails.
 pub fn derive_key_from_context(
     master_key: &[u8],
     sub_key_id: u64,
@@ -111,19 +113,23 @@ pub fn derive_key_from_context(
 
 fn check_master_key(master_key: &[u8]) -> Result<()> {
     if master_key.len() != MASTER_KEY_BYTES {
-        return Err(ArgumentError::new(format!(
-            "Invalid master key size: expected {MASTER_KEY_BYTES} bytes, got {}",
-            master_key.len()
-        )));
+        return Err(Error::InvalidLength {
+            what: "master key",
+            expected: MASTER_KEY_BYTES,
+            actual: master_key.len(),
+        });
     }
     Ok(())
 }
 
 fn check_subkey_length(sub_key_length: usize) -> Result<()> {
     if !(MIN_SUBKEY_BYTES..=MAX_SUBKEY_BYTES).contains(&sub_key_length) {
-        return Err(ArgumentError::new(format!(
-            "Invalid subkey size: expected {MIN_SUBKEY_BYTES} to {MAX_SUBKEY_BYTES} bytes, got {sub_key_length}"
-        )));
+        return Err(Error::InvalidLengthRange {
+            what: "subkey",
+            min: MIN_SUBKEY_BYTES,
+            max: MAX_SUBKEY_BYTES,
+            actual: sub_key_length,
+        });
     }
     Ok(())
 }

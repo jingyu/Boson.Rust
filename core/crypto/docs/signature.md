@@ -62,7 +62,7 @@ let child = keypair.derive_with_context(1, "boson-subkey")?;
 
 ## Error behavior
 
-The module returns thread-safe `Error` values (`Box<dyn std::error::Error + Send + Sync + 'static>`):
+The module returns the crate-level `Copy` enum `boson_crypto::Error` (via `boson_crypto::Result<T>`):
 
-- `ArgumentError` for malformed input sizes, invalid encoded strings, or mismatched `seed || pk` halves.
-- `CryptoError` for cryptographic operation failures.
+- `Error::InvalidLength` / `Error::InvalidEncoding` / `Error::KeyMismatch` for malformed input sizes, invalid encoded strings, or mismatched `seed || pk` halves.
+- `Error::KeyGenerationFailed` / `Error::KeyDerivationFailed` / `Error::SigningFailed` for cryptographic operation failures.

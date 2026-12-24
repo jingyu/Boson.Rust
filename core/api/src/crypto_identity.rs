@@ -66,7 +66,10 @@ impl CryptoIdentity {
 
 impl CryptoIdentity {
     fn crypto_box_for(&self, id: &Id) -> Result<CryptoBox> {
-        CryptoBox::try_from((&id.to_encryption_key()?, self.encryption_key.private_key()))
+        Ok(CryptoBox::try_from((
+            &id.to_encryption_key()?,
+            self.encryption_key.private_key(),
+        ))?)
     }
 }
 
@@ -94,7 +97,7 @@ impl TryFrom<&[u8]> for CryptoIdentity {
     type Error = super::Error;
 
     fn try_from(private_key: &[u8]) -> Result<Self> {
-        signature::KeyPair::try_from(private_key).map(Self::from_keypair)
+        Ok(Self::from_keypair(signature::KeyPair::try_from(private_key)?))
     }
 }
 
@@ -122,7 +125,7 @@ impl Identity for CryptoIdentity {
     }
 
     fn sign(&self, data: &[u8]) -> Result<Vec<u8>> {
-        self.signature_key.private_key().sign(data).map(|sig| sig.to_vec())
+        Ok(self.signature_key.private_key().sign(data)?.to_vec())
     }
 
     fn sign_into(&self, data: &[u8], sig: &mut [u8]) -> Result<usize> {
@@ -235,8 +238,9 @@ impl Identity for CryptoIdentity {
         }
 
         let nonce = Nonce::try_from(nonce)?;
-        self.crypto_box_for(recipient)?
-            .encrypt_into(plain, cipher, &nonce)
+        Ok(self
+            .crypto_box_for(recipient)?
+            .encrypt_into(plain, cipher, &nonce)?)
     }
 
     fn decrypt_with_nonce_into(
@@ -261,16 +265,16 @@ impl Identity for CryptoIdentity {
             )));
         }
         let nonce = Nonce::try_from(nonce)?;
-        self.crypto_box_for(sender)?
-            .decrypt_into(cipher, plain, &nonce)
+        Ok(self
+            .crypto_box_for(sender)?
+            .decrypt_into(cipher, plain, &nonce)?)
     }
 
     fn create_crypto_context(&self, id: &Id) -> Result<CryptoContext> {
-        CryptoBox::try_from((
-            &id.to_encryption_key()?,
-            self.encryption_key.private_key(),
+        Ok(CryptoContext::new(
+            *id,
+            CryptoBox::try_from((&id.to_encryption_key()?, self.encryption_key.private_key()))?,
         ))
-        .map(|v| CryptoContext::new(id.clone(), v))
     }
 }
 

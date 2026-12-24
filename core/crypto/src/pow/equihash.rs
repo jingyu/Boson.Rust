@@ -33,9 +33,10 @@
 //!
 //! - **Bounded solver memory (`MAX_LIST_SIZE = 2^22`):** While `collision_bits` accepts `L <= 30`
 //!   (matching Java), [`solve`] rejects parameters whose initial list `2^(L + 1)` exceeds
-//!   `MAX_LIST_SIZE` with `ArgumentError` (for `L >= 22`, where Java would attempt an unbounded
-//!   allocation), and aborts with `CryptoError` if an intermediate Wagner round overflows
-//!   `MAX_LIST_SIZE` (where Java throws `IllegalStateException` or runs out of memory).
+//!   `MAX_LIST_SIZE` with [`Error::InvalidInput`] (for `L >= 22`, where Java would attempt an
+//!   unbounded allocation), and aborts with [`Error::SolverOverflow`] if an intermediate Wagner
+//!   round overflows `MAX_LIST_SIZE` (where Java throws `IllegalStateException` or runs out of
+//!   memory).
 //! - **Bounded verifier memory and fail-closed validation:** [`verify`] returns `false` on invalid
 //!   `(n, k)` (where Java throws `IllegalArgumentException`) and checks duplicate indices with a
 //!   fixed stack buffer (`k <= 8`) or a `HashSet` (`k > 8`) sized to `2^k` rather than Java's
@@ -46,10 +47,7 @@ use std::collections::HashSet;
 
 use blake2b_simd::{Params, State};
 
-use crate::{
-    errors::{ArgumentError, CryptoError},
-    Result,
-};
+use crate::{Error, Result};
 
 const PERSONAL_PREFIX: &[u8; 8] = b"BosonPoW";
 const MAX_HASH_BYTES: usize = 64; // n <= 512 => ceil(n / 8) <= 64
@@ -65,23 +63,25 @@ const STACK_VERIFY_LIMIT: usize = 256;
 ///
 /// # Errors
 ///
-/// Returns an `ArgumentError` if `k`, `n`, or `L` is out of range or `n` is not divisible by
-/// `k + 1`.
+/// Returns [`Error::InvalidInput`] if `k`, `n`, or `L` is out of range or `n` is not divisible
+/// by `k + 1`.
 pub fn collision_bits(n: u32, k: u32) -> Result<u32> {
     if !(1..=20).contains(&k) {
-        return Err(ArgumentError::new(format!("Invalid Equihash k: {k}")));
+        return Err(Error::InvalidInput("Equihash k must be in 1..=20"));
     }
     if !(2..=512).contains(&n) {
-        return Err(ArgumentError::new(format!("Invalid Equihash n: {n}")));
+        return Err(Error::InvalidInput("Equihash n must be in 2..=512"));
     }
     if !n.is_multiple_of(k + 1) {
-        return Err(ArgumentError::new("Equihash n must be divisible by (k + 1)"));
+        return Err(Error::InvalidInput(
+            "Equihash n must be divisible by (k + 1)",
+        ));
     }
     let l = n / (k + 1);
     if !(1..=30).contains(&l) {
-        return Err(ArgumentError::new(format!(
-            "Equihash collision length out of range: {l}"
-        )));
+        return Err(Error::InvalidInput(
+            "Equihash collision length must be in 1..=30",
+        ));
     }
     Ok(l)
 }
@@ -221,15 +221,17 @@ fn verify_node(
 ///
 /// # Errors
 ///
-/// Returns an `ArgumentError` if `(n, k)` is invalid or the initial list `2^(L + 1)` exceeds
-/// `MAX_LIST_SIZE` (`2^22`), or a `CryptoError` if an intermediate Wagner round overflows
-/// `MAX_LIST_SIZE`.
+/// Returns [`Error::InvalidInput`] if `(n, k)` is invalid or the initial list `2^(L + 1)`
+/// exceeds `MAX_LIST_SIZE` (`2^22`), or [`Error::SolverOverflow`] if an intermediate Wagner round
+/// overflows `MAX_LIST_SIZE`.
 pub fn solve(input: &[u8], n: u32, k: u32) -> Result<Vec<Vec<u32>>> {
     let l = collision_bits(n, k)?;
     let list_size = 1usize
         .checked_shl(l + 1)
         .filter(|size| *size <= MAX_LIST_SIZE)
-        .ok_or_else(|| ArgumentError::new("Equihash parameter list is too large"))?;
+        .ok_or(Error::InvalidInput(
+            "Equihash initial list exceeds solver memory limit",
+        ))?;
     let hash_bytes = n.div_ceil(8) as usize;
     let num_buckets = 1usize << l;
     let base = leaf_base_state(input, n, k);
@@ -331,7 +333,7 @@ pub fn solve(input: &[u8], n: u32, k: u32) -> Result<Vec<Vec<u32>>> {
                         }
                         next_count += 1;
                         if next_count > MAX_LIST_SIZE {
-                            return Err(CryptoError::new("Equihash intermediate list overflow"));
+                            return Err(Error::SolverOverflow);
                         }
                         let r_bits = &bits_pool[right * hash_bytes..(right + 1) * hash_bytes];
                         for byte_idx in 0..hash_bytes {
@@ -369,13 +371,12 @@ pub fn encode_solution(indices: &[u32]) -> Vec<u8> {
 ///
 /// # Errors
 ///
-/// Returns an `ArgumentError` if `bytes.len()` is not a multiple of 4.
+/// Returns [`Error::InvalidEncoding`] if `bytes.len()` is not a multiple of 4.
 pub fn decode_solution(bytes: &[u8]) -> Result<Vec<u32>> {
     if !bytes.len().is_multiple_of(4) {
-        return Err(ArgumentError::new(format!(
-            "Invalid solution encoding length: {}",
-            bytes.len()
-        )));
+        return Err(Error::InvalidEncoding(
+            "Equihash solution byte length must be a multiple of 4",
+        ));
     }
     Ok(bytes
         .as_chunks::<4>()

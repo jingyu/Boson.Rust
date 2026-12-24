@@ -21,11 +21,11 @@
 // Ported from Boson.Native.
 
 use crate::{
-    errors::ArgumentError,
     key_derivation::{
-        context_bytes, derive_key, derive_key_from_context, MASTER_KEY_BYTES, MAX_SUBKEY_BYTES,
-        MIN_SUBKEY_BYTES,
+        context_bytes, derive_key, derive_key_from_context, CONTEXT_BYTES, MASTER_KEY_BYTES,
+        MAX_SUBKEY_BYTES, MIN_SUBKEY_BYTES,
     },
+    Error,
 };
 
 #[test]
@@ -34,15 +34,52 @@ fn derives_deterministically_and_enforces_inputs() {
     let context = *b"BosonKdf";
     assert_eq!(derive_key(&key, 1, &context, 32).unwrap(), derive_key(&key, 1, &context, 32).unwrap());
     assert_ne!(derive_key(&key, 1, &context, 32).unwrap(), derive_key(&key, 2, &context, 32).unwrap());
-    assert!(derive_key(&key[..31], 1, &context, 32).is_err());
-    assert!(derive_key(&key, 1, &context[..7], 32).is_err());
-    assert!(derive_key(&key, 1, &context, MIN_SUBKEY_BYTES - 1).is_err());
-    assert!(derive_key(&key, 1, &context, MAX_SUBKEY_BYTES + 1).is_err());
-    assert!(context_bytes("").is_err());
+    assert_eq!(
+        derive_key(&key[..31], 1, &context, 32),
+        Err(Error::InvalidLength {
+            what: "master key",
+            expected: MASTER_KEY_BYTES,
+            actual: 31,
+        })
+    );
+    assert_eq!(
+        derive_key(&key, 1, &context[..7], 32),
+        Err(Error::InvalidLength {
+            what: "KDF context",
+            expected: CONTEXT_BYTES,
+            actual: 7,
+        })
+    );
+    assert_eq!(
+        derive_key(&key, 1, &context, MIN_SUBKEY_BYTES - 1),
+        Err(Error::InvalidLengthRange {
+            what: "subkey",
+            min: MIN_SUBKEY_BYTES,
+            max: MAX_SUBKEY_BYTES,
+            actual: MIN_SUBKEY_BYTES - 1,
+        })
+    );
+    assert_eq!(
+        derive_key(&key, 1, &context, MAX_SUBKEY_BYTES + 1),
+        Err(Error::InvalidLengthRange {
+            what: "subkey",
+            min: MIN_SUBKEY_BYTES,
+            max: MAX_SUBKEY_BYTES,
+            actual: MAX_SUBKEY_BYTES + 1,
+        })
+    );
+    assert!(matches!(context_bytes(""), Err(Error::InvalidInput(_))));
 
     // Master key validation runs before context validation in derive_key_from_context.
     let err = derive_key_from_context(&key[..31], 1, "", 32).unwrap_err();
-    assert!(err.downcast_ref::<ArgumentError>().is_some());
+    assert_eq!(
+        err,
+        Error::InvalidLength {
+            what: "master key",
+            expected: MASTER_KEY_BYTES,
+            actual: 31,
+        }
+    );
     assert!(err.to_string().contains("master key"));
 }
 

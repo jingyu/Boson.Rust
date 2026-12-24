@@ -18,7 +18,9 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+mod argument_error;
 mod before_valid_period;
+mod crypto_error;
 mod db_error;
 mod expired_error;
 mod io_error;
@@ -31,10 +33,15 @@ mod protocol_error;
 mod signature_error;
 mod state_error;
 
-pub use boson_crypto::errors::{ArgumentError, CryptoError, Error, Result};
+/// Thread-safe boxed error type used across Boson crates.
+pub type Error = Box<dyn std::error::Error + Send + Sync + 'static>;
+/// Standard result alias using [`Error`].
+pub type Result<T> = std::result::Result<T, Error>;
 
 pub use {
+    argument_error::ArgumentError,
     before_valid_period::BeforeValidPeriodError,
+    crypto_error::CryptoError,
     db_error::DBError,
     expired_error::ExpiredError,
     io_error::IOError,

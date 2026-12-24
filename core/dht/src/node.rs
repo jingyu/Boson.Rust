@@ -1153,6 +1153,17 @@ fn check_peer_validity(old: &PeerInfo, new: &PeerInfo, expected_seq: i32) -> Res
 fn map_dht_error(err: boson_api::Error) -> NodeError {
     let kind = if err.is::<ArgumentError>() {
         NodeErrorKind::InvalidInput
+    } else if let Some(crypto_err) = err.downcast_ref::<boson_crypto::Error>() {
+        match crypto_err {
+            boson_crypto::Error::InvalidLength { .. }
+            | boson_crypto::Error::InvalidLengthRange { .. }
+            | boson_crypto::Error::BufferTooSmall { .. }
+            | boson_crypto::Error::LengthOverflow
+            | boson_crypto::Error::InvalidEncoding(_)
+            | boson_crypto::Error::InvalidInput(_)
+            | boson_crypto::Error::KeyMismatch => NodeErrorKind::InvalidInput,
+            _ => NodeErrorKind::Other,
+        }
     } else if err.is::<NotImplemented>() {
         NodeErrorKind::Unsupported
     } else if err.is::<SeqNotExpected>()

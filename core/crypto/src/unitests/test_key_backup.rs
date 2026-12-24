@@ -25,6 +25,7 @@ use rand::SeedableRng;
 use crate::{
     key_backup::{self, Challenge},
     signature::KeyPair,
+    Error,
 };
 
 struct Fixture {
@@ -132,13 +133,22 @@ fn key_whose_halves_dont_belong_together_is_refused() {
     let f = fixture();
     let mut mixed = f.keypair.private_key().as_bytes().to_vec();
     mixed[32..].copy_from_slice(KeyPair::random().public_key().as_bytes());
-    assert!(key_backup::parse(&bs58::encode(mixed).into_string()).is_err());
+    assert_eq!(
+        key_backup::parse(&bs58::encode(mixed).into_string()),
+        Err(Error::KeyMismatch)
+    );
 }
 
 #[test]
 fn text_that_is_no_key_is_refused() {
-    assert!(key_backup::parse("not a key at all").is_err());
-    assert!(key_backup::parse("   ").is_err());
+    assert!(matches!(
+        key_backup::parse("not a key at all"),
+        Err(Error::InvalidEncoding(_))
+    ));
+    assert!(matches!(
+        key_backup::parse("   "),
+        Err(Error::InvalidEncoding(_))
+    ));
 }
 
 #[test]
@@ -161,7 +171,10 @@ fn challenge_asks_for_two_different_full_groups_in_order() {
         assert!(c.second() < f.base58.len() / 4);
     }
     assert!(key_backup::challenge(&f.base58).is_ok());
-    assert!(key_backup::challenge("abcdefg").is_err());
+    assert!(matches!(
+        key_backup::challenge("abcdefg"),
+        Err(Error::InvalidInput(_))
+    ));
 }
 
 #[test]

@@ -200,7 +200,7 @@ impl Id {
     /// The X25519 public key converted from this id's Ed25519 key. Fails when the id is not a valid
     /// Ed25519 point, as any 32 bytes from the network may not be.
     pub fn to_encryption_key(&self) -> Result<cryptobox::PublicKey> {
-        cryptobox::PublicKey::try_from(&self.to_signature_key())
+        Ok(cryptobox::PublicKey::try_from(&self.to_signature_key())?)
     }
 
     pub fn distance(&self, other: &Id) -> Id {

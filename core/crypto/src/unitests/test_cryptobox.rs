@@ -24,8 +24,7 @@ use std::collections::HashSet;
 
 use crate::{
     cryptobox::{self, CryptoBox, KeyPair, Nonce, PrivateKey, PublicKey},
-    errors::CryptoError,
-    signature,
+    signature, Error,
 };
 
 #[test]
@@ -94,10 +93,19 @@ fn sealed_box_into_buffers() {
     assert_eq!(&plain, b"anon");
 
     let mut short = [0u8; 10];
-    assert!(CryptoBox::encrypt_sealed_into(b"anon", &mut short, bob.public_key()).is_err());
-    assert!(
-        CryptoBox::decrypt_sealed_into(&cipher, &mut [0u8; 3], bob.public_key(), bob.private_key())
-            .is_err()
+    assert_eq!(
+        CryptoBox::encrypt_sealed_into(b"anon", &mut short, bob.public_key()),
+        Err(Error::BufferTooSmall {
+            required: 4 + CryptoBox::SEAL_BYTES,
+            actual: 10,
+        })
+    );
+    assert_eq!(
+        CryptoBox::decrypt_sealed_into(&cipher, &mut [0u8; 3], bob.public_key(), bob.private_key()),
+        Err(Error::BufferTooSmall {
+            required: 4,
+            actual: 3,
+        })
     );
 }
 
@@ -211,7 +219,7 @@ fn module_level_sealed_box_functions_roundtrip() {
 }
 
 #[test]
-fn short_ciphertext_returns_crypto_error() {
+fn short_ciphertext_returns_decryption_failed() {
     let alice = KeyPair::random();
     let bob = KeyPair::random();
     let nonce = Nonce::random();
@@ -219,45 +227,36 @@ fn short_ciphertext_returns_crypto_error() {
 
     let short = [0u8; CryptoBox::MAC_BYTES - 1];
     let mut out = [0u8; 16];
-    assert!(a2b.decrypt(&short, &nonce).unwrap_err().downcast_ref::<CryptoError>().is_some());
-    assert!(a2b.decrypt_into(&short, &mut out, &nonce).unwrap_err().downcast_ref::<CryptoError>().is_some());
-    assert!(
-        cryptobox::decrypt(&short, &nonce, bob.public_key(), alice.private_key())
-            .unwrap_err()
-            .downcast_ref::<CryptoError>()
-            .is_some()
+    assert_eq!(a2b.decrypt(&short, &nonce), Err(Error::DecryptionFailed));
+    assert_eq!(
+        a2b.decrypt_into(&short, &mut out, &nonce),
+        Err(Error::DecryptionFailed)
     );
-    assert!(
-        cryptobox::decrypt_into(&short, &mut out, &nonce, bob.public_key(), alice.private_key())
-            .unwrap_err()
-            .downcast_ref::<CryptoError>()
-            .is_some()
+    assert_eq!(
+        cryptobox::decrypt(&short, &nonce, bob.public_key(), alice.private_key()),
+        Err(Error::DecryptionFailed)
+    );
+    assert_eq!(
+        cryptobox::decrypt_into(&short, &mut out, &nonce, bob.public_key(), alice.private_key()),
+        Err(Error::DecryptionFailed)
     );
 
     let short_seal = [0u8; CryptoBox::SEAL_BYTES - 1];
-    assert!(
-        CryptoBox::decrypt_sealed(&short_seal, bob.public_key(), bob.private_key())
-            .unwrap_err()
-            .downcast_ref::<CryptoError>()
-            .is_some()
+    assert_eq!(
+        CryptoBox::decrypt_sealed(&short_seal, bob.public_key(), bob.private_key()),
+        Err(Error::DecryptionFailed)
     );
-    assert!(
-        CryptoBox::decrypt_sealed_into(&short_seal, &mut out, bob.public_key(), bob.private_key())
-            .unwrap_err()
-            .downcast_ref::<CryptoError>()
-            .is_some()
+    assert_eq!(
+        CryptoBox::decrypt_sealed_into(&short_seal, &mut out, bob.public_key(), bob.private_key()),
+        Err(Error::DecryptionFailed)
     );
-    assert!(
-        cryptobox::decrypt_sealed(&short_seal, bob.public_key(), bob.private_key())
-            .unwrap_err()
-            .downcast_ref::<CryptoError>()
-            .is_some()
+    assert_eq!(
+        cryptobox::decrypt_sealed(&short_seal, bob.public_key(), bob.private_key()),
+        Err(Error::DecryptionFailed)
     );
-    assert!(
-        cryptobox::decrypt_sealed_into(&short_seal, &mut out, bob.public_key(), bob.private_key())
-            .unwrap_err()
-            .downcast_ref::<CryptoError>()
-            .is_some()
+    assert_eq!(
+        cryptobox::decrypt_sealed_into(&short_seal, &mut out, bob.public_key(), bob.private_key()),
+        Err(Error::DecryptionFailed)
     );
 }
 

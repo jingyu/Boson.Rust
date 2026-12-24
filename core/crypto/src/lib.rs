@@ -22,6 +22,7 @@
 //! SHA-256 hashing, key derivation, key backup, random generation, and registration proof of work.
 
 pub mod cryptobox;
+mod error;
 pub mod hash;
 pub mod key_backup;
 pub mod key_derivation;
@@ -30,32 +31,7 @@ pub mod random;
 pub mod secret_stream;
 pub mod signature;
 
-#[cfg(test)]
-mod unitests {
-    mod test_cryptobox;
-    mod test_hash;
-    mod test_key_backup;
-    mod test_key_derivation;
-    mod test_pow;
-    mod test_random;
-    mod test_secret_stream;
-    mod test_signature;
-}
-
-/// Error types returned by `boson-crypto` operations.
-pub mod errors {
-    mod argument_error;
-    mod crypto_error;
-
-    /// Thread-safe boxed error type used across Boson crates.
-    pub type Error = Box<dyn std::error::Error + Send + Sync + 'static>;
-    /// Standard result alias using [`Error`].
-    pub type Result<T> = std::result::Result<T, Error>;
-
-    pub use {argument_error::ArgumentError, crypto_error::CryptoError};
-}
-
-pub use errors::{Error, Result};
+pub use error::{Error, Result};
 
 /// Initializes libsodium.
 ///
@@ -64,7 +40,7 @@ pub use errors::{Error, Result};
 pub fn init() -> Result<()> {
     static INIT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if !*INIT.get_or_init(|| libsodium_rs::ensure_init().is_ok()) {
-        return Err(errors::CryptoError::new("libsodium initialization failed"));
+        return Err(Error::InitFailed);
     }
     Ok(())
 }
@@ -94,4 +70,16 @@ pub fn random_array<const N: usize>() -> [u8; N] {
 #[must_use]
 pub fn random_bytes(len: usize) -> Vec<u8> {
     random::secure_bytes(len)
+}
+
+#[cfg(test)]
+mod unitests {
+    mod test_cryptobox;
+    mod test_hash;
+    mod test_key_backup;
+    mod test_key_derivation;
+    mod test_pow;
+    mod test_random;
+    mod test_secret_stream;
+    mod test_signature;
 }

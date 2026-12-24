@@ -22,7 +22,7 @@
 //! submit the fields with the registration request.
 
 use super::proof_of_work;
-use crate::{errors::CryptoError, signature::KeyPair, Result};
+use crate::{signature::KeyPair, Error, Result};
 
 /// The solved and signed fields a client attaches to its registration request.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,8 +40,10 @@ pub struct Proof {
 ///
 /// # Errors
 ///
-/// Returns an `ArgumentError` for invalid inputs or parameters, or a `CryptoError` if no proof
-/// is found within `max_pow_nonces`, an intermediate Equihash list overflows, or signing fails.
+/// Returns [`Error::InvalidLength`] or [`Error::InvalidInput`] for invalid inputs or
+/// parameters, [`Error::NoSolution`] if no proof is found within `max_pow_nonces`,
+/// [`Error::SolverOverflow`] if an intermediate Equihash list overflows, or
+/// [`Error::SigningFailed`] if signing fails.
 #[allow(clippy::too_many_arguments)]
 pub fn solve(
     super_node_id: &[u8],
@@ -55,7 +57,7 @@ pub fn solve(
     let pubkey = signer.public_key().as_bytes();
     let seed = proof_of_work::seed(super_node_id, pubkey, challenge_nonce)?;
     let solution = proof_of_work::solve(&seed, n, k, effort, max_pow_nonces)?
-        .ok_or_else(|| CryptoError::new("No proof-of-work found within the nonce budget"))?;
+        .ok_or(Error::NoSolution)?;
     let pow_nonce = proof_of_work::encode_nonce(solution.pow_nonce);
     let signature = sign(super_node_id, signer, challenge_nonce, &pow_nonce, effort)?;
     Ok(Proof {
@@ -70,7 +72,7 @@ pub fn solve(
 ///
 /// # Errors
 ///
-/// Returns a `CryptoError` if signing fails.
+/// Returns [`Error::SigningFailed`] if signing fails.
 pub fn sign(
     super_node_id: &[u8],
     signer: &KeyPair,

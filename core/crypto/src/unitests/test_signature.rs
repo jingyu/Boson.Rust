@@ -23,8 +23,8 @@
 use std::{collections::HashSet, str::FromStr};
 
 use crate::{
-    errors::ArgumentError,
     signature::{self, KeyPair, PrivateKey, PublicKey, Signature},
+    Error,
 };
 
 #[test]
@@ -158,10 +158,16 @@ fn mismatched_private_key_halves_are_rejected() {
     bad[32..].copy_from_slice(other.public_key().as_bytes());
 
     let err = PrivateKey::try_from(bad.as_slice()).unwrap_err();
-    assert!(err.downcast_ref::<ArgumentError>().is_some());
-    assert!(PrivateKey::try_from_hexstr(&format!("0x{}", hex::encode(&bad))).is_err());
-    assert!(PrivateKey::try_from_base58(&bs58::encode(&bad).into_string()).is_err());
-    assert!(KeyPair::try_from(bad.as_slice()).is_err());
+    assert_eq!(err, Error::KeyMismatch);
+    assert_eq!(
+        PrivateKey::try_from_hexstr(&format!("0x{}", hex::encode(&bad))).unwrap_err(),
+        Error::KeyMismatch
+    );
+    assert_eq!(
+        PrivateKey::try_from_base58(&bs58::encode(&bad).into_string()).unwrap_err(),
+        Error::KeyMismatch
+    );
+    assert_eq!(KeyPair::try_from(bad.as_slice()).unwrap_err(), Error::KeyMismatch);
 }
 
 #[test]

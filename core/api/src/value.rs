@@ -398,12 +398,12 @@ impl Value {
         if self.data.len() < cryptobox::CryptoBox::MAC_BYTES {
             return Err(ArgumentError::new("Cannot decrypt: ciphertext is too short"));
         }
-        cryptobox::decrypt(
+        Ok(cryptobox::decrypt(
             &self.data,
             nonce,
             &pk.to_encryption_key()?,
             recipient.encryption_key().private_key(),
-        )
+        )?)
     }
 
     pub(crate) fn serialize_signature_data(&self) -> Vec<u8> {

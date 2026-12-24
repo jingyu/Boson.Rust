@@ -28,7 +28,7 @@
 use blake2b_simd::Params;
 
 use super::equihash;
-use crate::{errors::ArgumentError, Result};
+use crate::{Error, Result};
 
 /// The byte length of each identifier that composes the seed.
 pub const ID_BYTES: usize = 32;
@@ -50,7 +50,7 @@ pub struct Solution {
 ///
 /// # Errors
 ///
-/// Returns an `ArgumentError` if any input slice is not [`ID_BYTES`] bytes long.
+/// Returns [`Error::InvalidLength`] if any input slice is not [`ID_BYTES`] bytes long.
 pub fn seed(
     super_node_id: &[u8],
     pubkey: &[u8],
@@ -140,8 +140,9 @@ pub fn leading_zero_bits(hash: &[u8]) -> u32 {
 ///
 /// # Errors
 ///
-/// Returns an `ArgumentError` if `seed` is not [`SEED_BYTES`] bytes or `(n, k)` is invalid (or
-/// exceeds the solver memory cap), or a `CryptoError` if an intermediate Equihash list overflows.
+/// Returns [`Error::InvalidLength`] if `seed` is not [`SEED_BYTES`] bytes,
+/// [`Error::InvalidInput`] if `(n, k)` is invalid or exceeds the solver memory cap, or
+/// [`Error::SolverOverflow`] if an intermediate Equihash list overflows.
 pub fn solve(
     seed: &[u8],
     n: u32,
@@ -150,10 +151,11 @@ pub fn solve(
     max_pow_nonces: u64,
 ) -> Result<Option<Solution>> {
     if seed.len() != SEED_BYTES {
-        return Err(ArgumentError::new(format!(
-            "seed must be {SEED_BYTES} bytes, got {}",
-            seed.len()
-        )));
+        return Err(Error::InvalidLength {
+            what: "seed",
+            expected: SEED_BYTES,
+            actual: seed.len(),
+        });
     }
     equihash::collision_bits(n, k)?; // validate the parameters early
     for pow_nonce in 0..max_pow_nonces {
@@ -192,12 +194,13 @@ pub fn verify(
     equihash::verify(&input, n, k, indices)
 }
 
-fn require_length(value: &[u8], name: &str) -> Result<()> {
+fn require_length(value: &[u8], name: &'static str) -> Result<()> {
     if value.len() != ID_BYTES {
-        return Err(ArgumentError::new(format!(
-            "{name} must be {ID_BYTES} bytes, got {}",
-            value.len()
-        )));
+        return Err(Error::InvalidLength {
+            what: name,
+            expected: ID_BYTES,
+            actual: value.len(),
+        });
     }
     Ok(())
 }

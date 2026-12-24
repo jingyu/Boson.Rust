@@ -23,6 +23,7 @@
 use crate::{
     random::secure_bytes,
     secret_stream::{decryption_stream, encryption_stream, ABYTES, HEADER_BYTES, KEY_BYTES},
+    Error,
 };
 
 fn encrypt(key: &[u8], data: &[u8], chunk: usize, additional: Option<&[u8]>) -> (Vec<u8>, Vec<Vec<u8>>) {
@@ -67,10 +68,31 @@ fn encrypts_and_decrypts_a_stream() {
 #[test]
 fn invalid_key_and_header_lengths_are_refused() {
     let key = secure_bytes(KEY_BYTES);
-    assert!(encryption_stream(&[0u8; 16]).is_err());
-    assert!(decryption_stream(&[0u8; 10], &key).is_err());
+    assert_eq!(
+        encryption_stream(&[0u8; 16]).unwrap_err(),
+        Error::InvalidLength {
+            what: "stream key",
+            expected: KEY_BYTES,
+            actual: 16,
+        }
+    );
+    assert_eq!(
+        decryption_stream(&[0u8; 10], &key).unwrap_err(),
+        Error::InvalidLength {
+            what: "stream header",
+            expected: HEADER_BYTES,
+            actual: 10,
+        }
+    );
     let header = encryption_stream(&key).unwrap().header().to_vec();
-    assert!(decryption_stream(&header, &[0u8; 16]).is_err());
+    assert_eq!(
+        decryption_stream(&header, &[0u8; 16]).unwrap_err(),
+        Error::InvalidLength {
+            what: "stream key",
+            expected: KEY_BYTES,
+            actual: 16,
+        }
+    );
 }
 
 #[test]
@@ -79,12 +101,15 @@ fn a_completed_stream_takes_no_more() {
     let mut enc = encryption_stream(&key).unwrap();
     let cipher = enc.push_last(b"Hello World", None).unwrap();
     assert!(enc.is_complete());
-    assert!(enc.push(b"Hello World", None).is_err());
+    assert_eq!(
+        enc.push(b"Hello World", None),
+        Err(Error::StreamComplete)
+    );
 
     let mut dec = decryption_stream(enc.header(), &key).unwrap();
     assert_eq!(dec.pull(&cipher, None).unwrap(), b"Hello World");
     assert!(dec.is_complete());
-    assert!(dec.pull(&cipher, None).is_err());
+    assert_eq!(dec.pull(&cipher, None), Err(Error::StreamComplete));
 }
 
 #[test]
@@ -104,8 +129,14 @@ fn tampering_reordering_and_wrong_data_are_detected() {
 
     let mut tampered = ciphers[0].clone();
     tampered[5] ^= 1;
-    assert!(pull_first(&tampered, Some(b"ad"), &key).is_err());
-    assert!(pull_first(&ciphers[0][..ABYTES - 1], Some(b"ad"), &key).is_err());
+    assert_eq!(
+        pull_first(&tampered, Some(b"ad"), &key),
+        Err(Error::DecryptionFailed)
+    );
+    assert_eq!(
+        pull_first(&ciphers[0][..ABYTES - 1], Some(b"ad"), &key),
+        Err(Error::DecryptionFailed)
+    );
 }
 
 #[test]

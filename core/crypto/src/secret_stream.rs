@@ -33,10 +33,7 @@ use std::fmt;
 use libsodium_rs::crypto_secretstream::xchacha20poly1305 as stream;
 use static_assertions::const_assert;
 
-use crate::{
-    errors::{ArgumentError, CryptoError},
-    Result,
-};
+use crate::{Error, Result};
 
 /// The size of a stream key.
 pub const KEY_BYTES: usize = 32;
@@ -74,14 +71,13 @@ impl EncryptionStream {
     ///
     /// # Errors
     ///
-    /// Returns an `ArgumentError` if `key` is not [`KEY_BYTES`] bytes, or a `CryptoError` if
-    /// stream initialization fails.
+    /// Returns [`Error::InvalidLength`] if `key` is not [`KEY_BYTES`] bytes, or
+    /// [`Error::EncryptionFailed`] if stream initialization fails.
     pub fn new(key: &[u8]) -> Result<Self> {
         crate::ensure_init();
         let key = stream_key(key)?;
-        let (state, header) = stream::PushState::init_push(&key).map_err(|e| {
-            CryptoError::new(format!("Stream encryption initialization failed: {e}"))
-        })?;
+        let (state, header) =
+            stream::PushState::init_push(&key).map_err(|_| Error::EncryptionFailed)?;
         Ok(Self {
             state,
             header,
@@ -115,7 +111,7 @@ impl EncryptionStream {
         final_block: bool,
     ) -> Result<Vec<u8>> {
         if self.complete {
-            return Err(CryptoError::new("The stream is already complete"));
+            return Err(Error::StreamComplete);
         }
         let tag = if final_block {
             stream::TAG_FINAL
@@ -125,7 +121,7 @@ impl EncryptionStream {
         let cipher = self
             .state
             .push(message, additional, tag)
-            .map_err(|e| CryptoError::new(format!("Stream encryption failed: {e}")))?;
+            .map_err(|_| Error::EncryptionFailed)?;
         self.complete = final_block;
         Ok(cipher)
     }
@@ -160,20 +156,18 @@ impl DecryptionStream {
     ///
     /// # Errors
     ///
-    /// Returns an `ArgumentError` if `header` or `key` has invalid length, or a `CryptoError` if
-    /// initialization fails.
+    /// Returns [`Error::InvalidLength`] if `header` or `key` has invalid length, or
+    /// [`Error::DecryptionFailed`] if initialization fails.
     pub fn new(header: &[u8], key: &[u8]) -> Result<Self> {
-        let header: &[u8; HEADER_BYTES] = header.try_into().map_err(|_| {
-            ArgumentError::new(format!(
-                "Invalid stream header size {}, expected {HEADER_BYTES}",
-                header.len()
-            ))
+        let header: &[u8; HEADER_BYTES] = header.try_into().map_err(|_| Error::InvalidLength {
+            what: "stream header",
+            expected: HEADER_BYTES,
+            actual: header.len(),
         })?;
         crate::ensure_init();
         let key = stream_key(key)?;
-        let state = stream::PullState::init_pull(header, &key).map_err(|e| {
-            CryptoError::new(format!("Stream decryption initialization failed: {e}"))
-        })?;
+        let state =
+            stream::PullState::init_pull(header, &key).map_err(|_| Error::DecryptionFailed)?;
         Ok(Self {
             state,
             complete: false,
@@ -184,18 +178,15 @@ impl DecryptionStream {
     /// stream is complete after its last message.
     pub fn pull(&mut self, cipher: &[u8], additional: Option<&[u8]>) -> Result<Vec<u8>> {
         if cipher.len() < ABYTES {
-            return Err(ArgumentError::new(format!(
-                "Stream message length {} is smaller than the overhead {ABYTES}",
-                cipher.len()
-            )));
+            return Err(Error::DecryptionFailed);
         }
         if self.complete {
-            return Err(CryptoError::new("The stream is already complete"));
+            return Err(Error::StreamComplete);
         }
         let (message, tag) = self
             .state
             .pull(cipher, additional)
-            .map_err(|_| CryptoError::new("Stream decryption failed"))?;
+            .map_err(|_| Error::DecryptionFailed)?;
         if tag == stream::TAG_FINAL {
             self.complete = true;
         }
@@ -219,10 +210,15 @@ impl fmt::Debug for DecryptionStream {
 
 fn stream_key(key: &[u8]) -> Result<stream::Key> {
     if key.len() != KEY_BYTES {
-        return Err(ArgumentError::new(format!(
-            "Invalid stream key size {}, expected {KEY_BYTES}",
-            key.len()
-        )));
+        return Err(Error::InvalidLength {
+            what: "stream key",
+            expected: KEY_BYTES,
+            actual: key.len(),
+        });
     }
-    stream::Key::from_bytes(key).map_err(|e| CryptoError::new(e.to_string()))
+    stream::Key::from_bytes(key).map_err(|_| Error::InvalidLength {
+        what: "stream key",
+        expected: KEY_BYTES,
+        actual: key.len(),
+    })
 }

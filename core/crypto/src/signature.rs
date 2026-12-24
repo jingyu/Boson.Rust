@@ -37,10 +37,7 @@ use hex::FromHexError;
 use libsodium_rs::crypto_sign as sign;
 use static_assertions::const_assert;
 
-use crate::{
-    errors::{ArgumentError, CryptoError},
-    Error, Result,
-};
+use crate::{Error, Result};
 
 const_assert!(PrivateKey::BYTES == sign::SECRETKEYBYTES);
 const_assert!(PublicKey::BYTES == sign::PUBLICKEYBYTES);
@@ -68,9 +65,7 @@ impl PrivateKey {
     fn from_bytes(bytes: &[u8; Self::BYTES]) -> Result<Self> {
         let kp = KeyPair::try_from_seed(&bytes[..KeyPair::SEED_BYTES])?;
         if kp.public_key().as_bytes() != &bytes[KeyPair::SEED_BYTES..] {
-            return Err(ArgumentError::new(
-                "Ed25519 private key seed and public key halves do not match",
-            ));
+            return Err(Error::KeyMismatch);
         }
         Ok(kp.into_private_key())
     }
@@ -104,16 +99,15 @@ impl PrivateKey {
     /// Converts this Ed25519 private key into the corresponding Curve25519 private key bytes.
     pub(crate) fn to_curve25519(&self) -> Result<[u8; 32]> {
         crate::ensure_init();
-        sign::ed25519_sk_to_curve25519(&self.0)
-            .map_err(|_| CryptoError::new("Failed to convert Ed25519 private key to X25519"))
+        sign::ed25519_sk_to_curve25519(&self.0).map_err(|_| Error::KeyConversionFailed)
     }
 
     /// Creates a private key from an Ed25519 seed.
     ///
     /// # Errors
     ///
-    /// Returns an `ArgumentError` if `seed` is not [`KeyPair::SEED_BYTES`] bytes long, or a
-    /// `CryptoError` if key generation fails.
+    /// Returns [`Error::InvalidLength`] if `seed` is not [`KeyPair::SEED_BYTES`] bytes long, or
+    /// [`Error::KeyGenerationFailed`] if key generation fails.
     pub fn from_seed(seed: &[u8]) -> Result<Self> {
         KeyPair::try_from_seed(seed).map(KeyPair::into_private_key)
     }
@@ -122,8 +116,8 @@ impl PrivateKey {
     ///
     /// # Errors
     ///
-    /// Returns an `ArgumentError` if `context` is not 8 bytes long, or a `CryptoError` if key
-    /// derivation fails.
+    /// Returns [`Error::InvalidLength`] if `context` is not 8 bytes long, or
+    /// [`Error::KeyDerivationFailed`] / [`Error::KeyGenerationFailed`] if key derivation fails.
     pub fn derive(&self, sub_key_id: u64, context: &[u8]) -> Result<Self> {
         let mut sub_seed = crate::key_derivation::derive_key(
             &self.0.as_bytes()[..KeyPair::SEED_BYTES],
@@ -140,8 +134,8 @@ impl PrivateKey {
     ///
     /// # Errors
     ///
-    /// Returns an `ArgumentError` if `context` is empty, or a `CryptoError` if key derivation
-    /// fails.
+    /// Returns [`Error::InvalidInput`] if `context` is empty, or
+    /// [`Error::KeyDerivationFailed`] / [`Error::KeyGenerationFailed`] if key derivation fails.
     pub fn derive_with_context(&self, sub_key_id: u64, context: &str) -> Result<Self> {
         let context = crate::key_derivation::context_bytes(context)?;
         self.derive(sub_key_id, &context)
@@ -151,11 +145,10 @@ impl PrivateKey {
     ///
     /// # Errors
     ///
-    /// Returns a `CryptoError` if signing fails.
+    /// Returns [`Error::SigningFailed`] if signing fails.
     pub fn sign(&self, data: &[u8]) -> Result<[u8; Signature::BYTES]> {
         crate::ensure_init();
-        sign::sign_detached(data, &self.0)
-            .map_err(|e| CryptoError::new(format!("Signing failed: {e}")))
+        sign::sign_detached(data, &self.0).map_err(|_| Error::SigningFailed)
     }
 
     /// Encodes this private key as Base58.
@@ -176,8 +169,8 @@ impl PrivateKey {
     ///
     /// # Errors
     ///
-    /// Returns an `ArgumentError` if `input` is not valid 64-byte hex or if the embedded public
-    /// key does not match the seed.
+    /// Returns [`Error::InvalidEncoding`] if `input` is not valid 64-byte hex, or
+    /// [`Error::KeyMismatch`] if the embedded public key does not match the seed.
     pub fn try_from_hexstr(input: &str) -> Result<Self> {
         let input = input
             .strip_prefix("0x")
@@ -187,13 +180,13 @@ impl PrivateKey {
         if let Err(e) = hex::decode_to_slice(input, &mut bytes[..]) {
             crate::memzero(&mut bytes);
             return Err(match e {
-                FromHexError::InvalidHexCharacter { c, index } => {
-                    ArgumentError::new(format!("Invalid hex character {c} at position {index}"))
+                FromHexError::InvalidHexCharacter { .. } => {
+                    Error::InvalidEncoding("invalid hex character")
                 }
-                FromHexError::OddLength => {
-                    ArgumentError::new(format!("Odd hex string length {}", input.len()))
+                FromHexError::OddLength => Error::InvalidEncoding("odd hex string length"),
+                FromHexError::InvalidStringLength => {
+                    Error::InvalidEncoding("invalid hex string length")
                 }
-                FromHexError::InvalidStringLength => ArgumentError::new("Invalid hex string length"),
             });
         }
         let result = Self::from_bytes(&bytes);
@@ -205,8 +198,9 @@ impl PrivateKey {
     ///
     /// # Errors
     ///
-    /// Returns an `ArgumentError` if `input` is not valid 64-byte Base58 or if the embedded public
-    /// key does not match the seed.
+    /// Returns [`Error::InvalidEncoding`] if `input` is not valid Base58, [`Error::InvalidLength`]
+    /// if the decoded key is not 64 bytes, or [`Error::KeyMismatch`] if the embedded public key
+    /// does not match the seed.
     pub fn try_from_base58(input: &str) -> Result<Self> {
         let mut bytes = [0u8; Self::BYTES];
         let len = match bs58::decode(input)
@@ -218,21 +212,22 @@ impl PrivateKey {
                 crate::memzero(&mut bytes);
                 return Err(match e {
                     decode::Error::BufferTooSmall => {
-                        ArgumentError::new("Invalid base58 string length")
+                        Error::InvalidEncoding("invalid Base58 string length")
                     }
-                    decode::Error::InvalidCharacter { character, index } => ArgumentError::new(
-                        format!("Invalid base58 character {character} at {index}"),
-                    ),
-                    _ => ArgumentError::new("Invalid base58 with unknown error"),
+                    decode::Error::InvalidCharacter { .. } => {
+                        Error::InvalidEncoding("invalid Base58 character")
+                    }
+                    _ => Error::InvalidEncoding("invalid Base58"),
                 });
             }
         };
         if len != Self::BYTES {
             crate::memzero(&mut bytes);
-            return Err(ArgumentError::new(format!(
-                "Incorrect private key size {len}, should be {}",
-                Self::BYTES
-            )));
+            return Err(Error::InvalidLength {
+                what: "private key",
+                expected: Self::BYTES,
+                actual: len,
+            });
         }
         let result = Self::from_bytes(&bytes);
         crate::memzero(&mut bytes);
@@ -243,12 +238,10 @@ impl PrivateKey {
 impl TryFrom<&[u8]> for PrivateKey {
     type Error = Error;
     fn try_from(bytes: &[u8]) -> Result<Self> {
-        let bytes: &[u8; Self::BYTES] = bytes.try_into().map_err(|_| {
-            ArgumentError::new(format!(
-                "Incorrect private key size {}, should be {}",
-                bytes.len(),
-                Self::BYTES
-            ))
+        let bytes: &[u8; Self::BYTES] = bytes.try_into().map_err(|_| Error::InvalidLength {
+            what: "private key",
+            expected: Self::BYTES,
+            actual: bytes.len(),
         })?;
         Self::from_bytes(bytes)
     }
@@ -304,12 +297,10 @@ impl Hash for PublicKey {
 impl TryFrom<&[u8]> for PublicKey {
     type Error = Error;
     fn try_from(bytes: &[u8]) -> Result<Self> {
-        let bytes: [u8; Self::BYTES] = bytes.try_into().map_err(|_| {
-            ArgumentError::new(format!(
-                "Incorrect public key size {}, expected {}",
-                bytes.len(),
-                Self::BYTES
-            ))
+        let bytes: [u8; Self::BYTES] = bytes.try_into().map_err(|_| Error::InvalidLength {
+            what: "public key",
+            expected: Self::BYTES,
+            actual: bytes.len(),
         })?;
         Ok(Self(sign::PublicKey::from(bytes)))
     }
@@ -350,8 +341,7 @@ impl PublicKey {
     /// Converts this Ed25519 public key into the corresponding Curve25519 public key bytes.
     pub(crate) fn to_curve25519(&self) -> Result<[u8; 32]> {
         crate::ensure_init();
-        sign::ed25519_pk_to_curve25519(&self.0)
-            .map_err(|_| CryptoError::new("Failed to convert Ed25519 public key to X25519"))
+        sign::ed25519_pk_to_curve25519(&self.0).map_err(|_| Error::KeyConversionFailed)
     }
 
     /// Encodes this public key as Base58.
@@ -372,7 +362,7 @@ impl PublicKey {
     ///
     /// # Errors
     ///
-    /// Returns an `ArgumentError` if `input` is not valid 32-byte hexadecimal text.
+    /// Returns [`Error::InvalidEncoding`] if `input` is not valid 32-byte hexadecimal text.
     pub fn try_from_hexstr(input: &str) -> Result<Self> {
         let input = input
             .strip_prefix("0x")
@@ -380,13 +370,13 @@ impl PublicKey {
             .unwrap_or(input);
         let mut bytes = [0u8; Self::BYTES];
         hex::decode_to_slice(input, &mut bytes[..]).map_err(|e| match e {
-            FromHexError::InvalidHexCharacter { c, index } => {
-                ArgumentError::new(format!("Invalid hex character {c} at position {index}"))
+            FromHexError::InvalidHexCharacter { .. } => {
+                Error::InvalidEncoding("invalid hex character")
             }
-            FromHexError::OddLength => {
-                ArgumentError::new(format!("Odd hex string length {}", input.len()))
+            FromHexError::OddLength => Error::InvalidEncoding("odd hex string length"),
+            FromHexError::InvalidStringLength => {
+                Error::InvalidEncoding("invalid hex string length")
             }
-            FromHexError::InvalidStringLength => ArgumentError::new("Invalid hex string length"),
         })?;
         Ok(Self(sign::PublicKey::from(bytes)))
     }
@@ -395,7 +385,8 @@ impl PublicKey {
     ///
     /// # Errors
     ///
-    /// Returns an `ArgumentError` if `input` is not valid 32-byte Base58 text.
+    /// Returns [`Error::InvalidEncoding`] if `input` is not valid Base58, or
+    /// [`Error::InvalidLength`] if the decoded key is not 32 bytes.
     pub fn try_from_base58(input: &str) -> Result<Self> {
         let mut bytes = [0u8; Self::BYTES];
         let len = bs58::decode(input)
@@ -403,18 +394,19 @@ impl PublicKey {
             .onto(&mut bytes[..])
             .map_err(|e| match e {
                 decode::Error::BufferTooSmall => {
-                    ArgumentError::new("Invalid base58 string length")
+                    Error::InvalidEncoding("invalid Base58 string length")
                 }
-                decode::Error::InvalidCharacter { character, index } => ArgumentError::new(
-                    format!("Invalid base58 character {character} at {index}"),
-                ),
-                _ => ArgumentError::new("Invalid base58 with unknown error"),
+                decode::Error::InvalidCharacter { .. } => {
+                    Error::InvalidEncoding("invalid Base58 character")
+                }
+                _ => Error::InvalidEncoding("invalid Base58"),
             })?;
         if len != Self::BYTES {
-            return Err(ArgumentError::new(format!(
-                "Incorrect public key size {len}, should be {}",
-                Self::BYTES
-            )));
+            return Err(Error::InvalidLength {
+                what: "public key",
+                expected: Self::BYTES,
+                actual: len,
+            });
         }
         Ok(Self(sign::PublicKey::from(bytes)))
     }
@@ -494,20 +486,20 @@ impl KeyPair {
     ///
     /// # Errors
     ///
-    /// Returns an `ArgumentError` if `seed` is not [`Self::SEED_BYTES`] bytes long, or a
-    /// `CryptoError` if key generation fails.
+    /// Returns [`Error::InvalidLength`] if `seed` is not [`Self::SEED_BYTES`] bytes long, or
+    /// [`Error::KeyGenerationFailed`] if key generation fails.
     pub fn try_from_seed(seed: &[u8]) -> Result<Self> {
         if seed.len() != KeyPair::SEED_BYTES {
-            return Err(ArgumentError::new(format!(
-                "Incorrect seed buffer size {}, expected {}",
-                seed.len(),
-                KeyPair::SEED_BYTES
-            )));
+            return Err(Error::InvalidLength {
+                what: "seed",
+                expected: KeyPair::SEED_BYTES,
+                actual: seed.len(),
+            });
         }
 
         crate::ensure_init();
         let (pk, sk) = sign::KeyPair::from_seed(seed)
-            .map_err(|e| CryptoError::new(format!("Ed25519 key generation failed: {e}")))?
+            .map_err(|_| Error::KeyGenerationFailed)?
             .into_tuple();
         Ok(Self(PrivateKey(sk), PublicKey(pk)))
     }
@@ -516,8 +508,8 @@ impl KeyPair {
     ///
     /// # Errors
     ///
-    /// Returns an `ArgumentError` if `context` is not 8 bytes long, or a `CryptoError` if key
-    /// derivation fails.
+    /// Returns [`Error::InvalidLength`] if `context` is not 8 bytes long, or
+    /// [`Error::KeyDerivationFailed`] / [`Error::KeyGenerationFailed`] if key derivation fails.
     pub fn derive(&self, sub_key_id: u64, context: &[u8]) -> Result<Self> {
         let mut sub_seed = crate::key_derivation::derive_key(
             &self.0.as_bytes()[..Self::SEED_BYTES],
@@ -534,8 +526,8 @@ impl KeyPair {
     ///
     /// # Errors
     ///
-    /// Returns an `ArgumentError` if `context` is empty, or a `CryptoError` if key derivation
-    /// fails.
+    /// Returns [`Error::InvalidInput`] if `context` is empty, or
+    /// [`Error::KeyDerivationFailed`] / [`Error::KeyGenerationFailed`] if key derivation fails.
     pub fn derive_with_context(&self, sub_key_id: u64, context: &str) -> Result<Self> {
         let context = crate::key_derivation::context_bytes(context)?;
         self.derive(sub_key_id, &context)
@@ -628,7 +620,7 @@ impl Signature {
     ///
     /// # Errors
     ///
-    /// Returns a `CryptoError` if signing fails.
+    /// Returns [`Error::SigningFailed`] if signing fails.
     pub fn sign(message: &[u8], key: &PrivateKey) -> Result<[u8; Self::BYTES]> {
         key.sign(message)
     }
@@ -644,7 +636,7 @@ impl Signature {
 ///
 /// # Errors
 ///
-/// Returns a `CryptoError` if signing fails.
+/// Returns [`Error::SigningFailed`] if signing fails.
 pub fn sign(data: &[u8], sk: &PrivateKey) -> Result<[u8; Signature::BYTES]> {
     sk.sign(data)
 }

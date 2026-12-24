@@ -32,7 +32,7 @@ use std::fmt::{self, Write as _};
 
 use rand::RngExt;
 
-use crate::{errors::ArgumentError, signature, Result};
+use crate::{signature, Error, Result};
 
 /// The key file's name, as the apps and the user portal name it.
 pub const FILE_NAME: &str = "boson-user-key.txt";
@@ -197,17 +197,18 @@ pub fn parse(text: &str) -> Result<signature::PrivateKey> {
 
     let value = without_row_numbers(source).concat();
     if value.is_empty() {
-        return Err(ArgumentError::new("Empty key"));
+        return Err(Error::InvalidEncoding("empty key"));
     }
 
     let mut bytes = decode(&value)?;
     if bytes.len() != signature::PrivateKey::BYTES {
         let len = bytes.len();
         crate::memzero(&mut bytes);
-        return Err(ArgumentError::new(format!(
-            "A user key is {} bytes, not {len}",
-            signature::PrivateKey::BYTES,
-        )));
+        return Err(Error::InvalidLength {
+            what: "user key",
+            expected: signature::PrivateKey::BYTES,
+            actual: len,
+        });
     }
 
     // The key is seed || public key. Boson builds the pair from the seed alone, so check here that
@@ -215,7 +216,7 @@ pub fn parse(text: &str) -> Result<signature::PrivateKey> {
     let result = signature::KeyPair::try_from_seed(&bytes[..signature::KeyPair::SEED_BYTES])
         .and_then(|derived| {
             if derived.public_key().as_bytes() != &bytes[signature::KeyPair::SEED_BYTES..] {
-                return Err(ArgumentError::new("The key's two halves don't belong together"));
+                return Err(Error::KeyMismatch);
             }
             Ok(derived.into_private_key())
         });
@@ -230,12 +231,12 @@ fn decode(value: &str) -> Result<Vec<u8>> {
         .or_else(|| value.strip_prefix("0X"))
         .unwrap_or(value);
     if hex.len() == 128 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
-        return hex::decode(hex).map_err(|_| ArgumentError::new("Not a Base58 or hex key"));
+        return hex::decode(hex).map_err(|_| Error::InvalidEncoding("not a Base58 or hex key"));
     }
 
     bs58::decode(value)
         .into_vec()
-        .map_err(|_| ArgumentError::new("Not a Base58 or hex key"))
+        .map_err(|_| Error::InvalidEncoding("not a Base58 or hex key"))
 }
 
 // The words of a typed key, without the numbers of its rows if it was copied from the grid: a word is
@@ -274,7 +275,7 @@ pub fn challenge(base58: &str) -> Result<Challenge> {
 pub fn challenge_with<R: rand::Rng + ?Sized>(base58: &str, random: &mut R) -> Result<Challenge> {
     let full = base58.chars().count() / GROUP_SIZE;
     if full < 2 {
-        return Err(ArgumentError::new("Key too short"));
+        return Err(Error::InvalidInput("key too short"));
     }
 
     let first = random.random_range(0..full);

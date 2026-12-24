@@ -19,9 +19,9 @@
 // SOFTWARE.
 
 use boson::{
-    signature,
-    signature::{KeyPair, PrivateKey, PublicKey, Signature},
-    Error, Id,
+    crypto::Error,
+    signature::{self, KeyPair, PrivateKey, PublicKey, Signature},
+    Id,
 };
 
 use crate::create_random_bytes;
