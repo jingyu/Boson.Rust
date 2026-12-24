@@ -20,7 +20,7 @@
 
 use std::sync::Arc;
 
-use boson_api::{Id, Identity, LookupOption, Node, Subscription, Value, signature::KeyPair};
+use boson_api::{Id, Identity, LookupOption, Node, NodeErrorKind, Value, signature::KeyPair};
 
 use crate::{HiggsError, HiggsNode, Options};
 
@@ -90,11 +90,18 @@ async fn a_stopped_node_rejects_network_operations_and_allows_idempotent_stop() 
 
     assert!(matches!(
         node.find_value(&target, -1, None).await,
-        Err(HiggsError::NotRunning)
+        Err(error)
+            if error.kind() == NodeErrorKind::NotRunning
+                && matches!(error.downcast_ref::<HiggsError>(), Some(HiggsError::NotRunning))
     ));
     assert!(matches!(
         node.find_peer(&target, -1, 0, None).await,
-        Err(HiggsError::InvalidInput(_))
+        Err(error)
+            if error.kind() == NodeErrorKind::InvalidInput
+                && matches!(
+                    error.downcast_ref::<HiggsError>(),
+                    Some(HiggsError::InvalidInput(_))
+                )
     ));
     assert!(matches!(
         node.get_all_values(0, 10).await,
@@ -105,18 +112,36 @@ async fn a_stopped_node_rejects_network_operations_and_allows_idempotent_stop() 
         Err(HiggsError::InvalidInput(_))
     ));
     assert!(matches!(
-        node.subscribe_value(&target, -1, |_: &Value| {}).await,
-        Err(HiggsError::NotRunning)
+        node.subscribe_value(&target, -1, Box::new(|_: &Value| {})).await,
+        Err(error)
+            if error.kind() == NodeErrorKind::NotRunning
+                && matches!(error.downcast_ref::<HiggsError>(), Some(HiggsError::NotRunning))
     ));
     assert!(node.stop().await.is_ok());
 }
 
 #[test]
-fn generic_node_and_subscription_futures_are_send() {
+fn generic_and_dyn_node_and_subscription_futures_are_send() {
     fn spawn_generic<N: Node + 'static>(node: Arc<N>, id: Id) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
             let _ = node.find_value(&id, -1, None).await;
-            if let Ok(sub) = node.subscribe_value(&id, -1, |_: &Value| {}).await {
+            if let Ok(sub) = node
+                .subscribe_value(&id, -1, Box::new(|_: &Value| {}))
+                .await
+            {
+                sub.cancel().await;
+            }
+            let _ = node.stop().await;
+        })
+    }
+
+    fn spawn_dyn(node: Arc<dyn Node>, id: Id) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(async move {
+            let _ = node.find_value(&id, -1, None).await;
+            if let Ok(sub) = node
+                .subscribe_value(&id, -1, Box::new(|_: &Value| {}))
+                .await
+            {
                 sub.cancel().await;
             }
             let _ = node.stop().await;
@@ -124,4 +149,5 @@ fn generic_node_and_subscription_futures_are_send() {
     }
 
     let _ = spawn_generic::<HiggsNode>;
+    let _ = spawn_dyn;
 }

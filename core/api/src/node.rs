@@ -20,24 +20,24 @@
 
 //! Operations shared by embedded and gateway-backed Boson nodes.
 
-use std::{fmt, future::Future};
+use std::{future::Future, pin::Pin};
 
 use crate::{
-    ConnectionStatusListener, Id, Identity, ListenerRegistration, LookupOption, NodeInfo, PeerInfo,
-    Subscription, SubscriptionListener, Value,
+    ConnectionStatusListener, Id, Identity, ListenerRegistration, LookupOption, NodeError,
+    NodeInfo, PeerInfo, Subscription, SubscriptionListener, Value,
 };
+
+/// Boxed `Send` future returned by dyn-compatible async trait methods.
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Result returned by [`Node`] operations.
+pub type NodeResult<T> = Result<T, NodeError>;
 
 /// A Boson identity with access to the DHT.
 ///
 /// Storage operations act on node-local storage for an embedded node and on
 /// the account's persistent gateway storage for a gateway-backed node.
 pub trait Node: Identity + Send + Sync {
-    /// Error returned by this node's operations.
-    type Error: Into<crate::Error> + fmt::Debug + fmt::Display + Send + Sync + 'static;
-
-    /// Handle returned by [`Node::subscribe_value`] and [`Node::subscribe_peer`].
-    type Subscription: Subscription + 'static;
-
     /// Returns this node's advertised DHT contact, if available.
     fn node_info(&self) -> Option<NodeInfo>;
 
@@ -55,112 +55,115 @@ pub trait Node: Identity + Send + Sync {
     /// Keep the returned handle alive to receive callbacks. Closing or dropping it detaches
     /// only that registration. Callbacks admitted for delivery can finish. Gateway nodes
     /// return a no-op registration.
+    #[must_use = "keep the registration alive to receive callbacks"]
     fn add_connection_status_listener(
         &self,
-        listener: impl ConnectionStatusListener + 'static,
-    ) -> impl ListenerRegistration + 'static;
+        listener: Box<dyn ConnectionStatusListener>,
+    ) -> Box<dyn ListenerRegistration>;
 
     /// Starts the node and makes it ready for requests.
-    fn start(&self) -> impl Future<Output = Result<(), Self::Error>> + Send;
+    fn start(&self) -> BoxFuture<'_, NodeResult<()>>;
 
     /// Stops the node and releases session resources.
     ///
     /// Stopping an already stopped node is a no-op and returns `Ok(())`.
-    fn stop(&self) -> impl Future<Output = Result<(), Self::Error>> + Send;
+    fn stop(&self) -> BoxFuture<'_, NodeResult<()>>;
 
     /// Returns whether the node is ready for requests.
     fn is_running(&self) -> bool;
 
     /// Introduces one DHT contact to an embedded node.
-    fn bootstrap_one(&self, node: &NodeInfo) -> impl Future<Output = Result<(), Self::Error>> + Send {
+    fn bootstrap_one<'a>(&'a self, node: &'a NodeInfo) -> BoxFuture<'a, NodeResult<()>> {
         self.bootstrap(std::slice::from_ref(node))
     }
 
     /// Introduces DHT contacts to an embedded node.
-    fn bootstrap(&self, nodes: &[NodeInfo]) -> impl Future<Output = Result<(), Self::Error>> + Send;
+    fn bootstrap<'a>(&'a self, nodes: &'a [NodeInfo]) -> BoxFuture<'a, NodeResult<()>>;
 
     /// Finds a DHT node by identity.
-    fn find_node(
-        &self,
-        id: &Id,
+    fn find_node<'a>(
+        &'a self,
+        id: &'a Id,
         option: Option<LookupOption>,
-    ) -> impl Future<Output = Result<Option<NodeInfo>, Self::Error>> + Send;
+    ) -> BoxFuture<'a, NodeResult<Option<NodeInfo>>>;
 
     /// Finds a DHT value. Use `-1` when no sequence floor is required.
-    fn find_value(
-        &self,
-        id: &Id,
+    fn find_value<'a>(
+        &'a self,
+        id: &'a Id,
         expected_seq: i32,
         option: Option<LookupOption>,
-    ) -> impl Future<Output = Result<Option<Value>, Self::Error>> + Send;
+    ) -> BoxFuture<'a, NodeResult<Option<Value>>>;
 
     /// Looks for the requested positive number of peers. Use `-1` for any sequence.
-    fn find_peer(
-        &self,
-        id: &Id,
+    fn find_peer<'a>(
+        &'a self,
+        id: &'a Id,
         expected_seq: i32,
         expected_count: usize,
         option: Option<LookupOption>,
-    ) -> impl Future<Output = Result<Vec<PeerInfo>, Self::Error>> + Send;
+    ) -> BoxFuture<'a, NodeResult<Vec<PeerInfo>>>;
 
     /// Stores a value. Use `-1` when no write precondition is required.
-    fn store_value(
-        &self,
-        value: &Value,
+    fn store_value<'a>(
+        &'a self,
+        value: &'a Value,
         expected_seq: i32,
         persistent: bool,
-    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+    ) -> BoxFuture<'a, NodeResult<()>>;
 
     /// Announces a peer. Use `-1` when no write precondition is required.
-    fn announce_peer(
-        &self,
-        peer: &PeerInfo,
+    fn announce_peer<'a>(
+        &'a self,
+        peer: &'a PeerInfo,
         expected_seq: i32,
         persistent: bool,
-    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+    ) -> BoxFuture<'a, NodeResult<()>>;
 
     /// Subscribes to validated value updates newer than `known_seq`. Use `-1` for an initial snapshot.
     ///
     /// The listener receives updates and watcher counts. Call [Subscription::cancel] to unsubscribe.
-    fn subscribe_value(
-        &self,
-        id: &Id,
+    fn subscribe_value<'a>(
+        &'a self,
+        id: &'a Id,
         known_seq: i32,
-        listener: impl SubscriptionListener<Value> + 'static,
-    ) -> impl Future<Output = Result<Self::Subscription, Self::Error>> + Send;
+        listener: Box<dyn SubscriptionListener<Value>>,
+    ) -> BoxFuture<'a, NodeResult<Box<dyn Subscription>>>;
 
     /// Subscribes to current, new, and updated peer records under an identity.
     ///
     /// The listener receives updates and watcher counts. Call [Subscription::cancel] to unsubscribe.
-    fn subscribe_peer(
-        &self,
-        id: &Id,
-        listener: impl SubscriptionListener<PeerInfo> + 'static,
-    ) -> impl Future<Output = Result<Self::Subscription, Self::Error>> + Send;
+    fn subscribe_peer<'a>(
+        &'a self,
+        id: &'a Id,
+        listener: Box<dyn SubscriptionListener<PeerInfo>>,
+    ) -> BoxFuture<'a, NodeResult<Box<dyn Subscription>>>;
 
     /// Reads a value from the node's storage.
-    fn get_value(&self, id: &Id) -> impl Future<Output = Result<Option<Value>, Self::Error>> + Send;
+    fn get_value<'a>(&'a self, id: &'a Id) -> BoxFuture<'a, NodeResult<Option<Value>>>;
 
     /// Removes a value from the node's storage and returns whether it was present.
-    fn remove_value(&self, id: &Id) -> impl Future<Output = Result<bool, Self::Error>> + Send;
+    fn remove_value<'a>(&'a self, id: &'a Id) -> BoxFuture<'a, NodeResult<bool>>;
 
     /// Reads all stored peers under an identity.
-    fn get_peers(&self, id: &Id) -> impl Future<Output = Result<Vec<PeerInfo>, Self::Error>> + Send;
+    fn get_peers<'a>(&'a self, id: &'a Id) -> BoxFuture<'a, NodeResult<Vec<PeerInfo>>>;
 
     /// Reads one stored peer by identity and fingerprint.
-    fn get_peer(
-        &self,
-        id: &Id,
+    fn get_peer<'a>(
+        &'a self,
+        id: &'a Id,
         fingerprint: u64,
-    ) -> impl Future<Output = Result<Option<PeerInfo>, Self::Error>> + Send;
+    ) -> BoxFuture<'a, NodeResult<Option<PeerInfo>>>;
 
     /// Removes all peers under an identity and returns whether any were present.
-    fn remove_peers(&self, id: &Id) -> impl Future<Output = Result<bool, Self::Error>> + Send;
+    fn remove_peers<'a>(&'a self, id: &'a Id) -> BoxFuture<'a, NodeResult<bool>>;
 
     /// Removes a peer by identity and fingerprint and returns whether it was present.
-    fn remove_peer(
-        &self,
-        id: &Id,
+    fn remove_peer<'a>(
+        &'a self,
+        id: &'a Id,
         fingerprint: u64,
-    ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
+    ) -> BoxFuture<'a, NodeResult<bool>>;
 }
+
+const _: Option<&dyn Node> = None;

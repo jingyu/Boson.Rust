@@ -30,13 +30,13 @@ use super::{
     ResolutionOptions, ResolutionResult, Resolver,
 };
 
-pub struct DHTRegistry<N> {
-    node: Arc<N>,
-    resolver: CachedResolver<DHTResolver<N>>,
+pub struct DHTRegistry {
+    node: Arc<dyn Node>,
+    resolver: CachedResolver<DHTResolver>,
 }
 
-impl<N> DHTRegistry<N> {
-    pub fn new(node: Arc<N>, cache: Option<Arc<dyn ResolutionCache>>) -> Self {
+impl DHTRegistry {
+    pub fn new(node: Arc<dyn Node>, cache: Option<Arc<dyn ResolutionCache>>) -> Self {
         let base = DHTResolver::new(node.clone());
         Self {
             node,
@@ -44,12 +44,10 @@ impl<N> DHTRegistry<N> {
         }
     }
 
-    pub fn resolver(&self) -> &CachedResolver<DHTResolver<N>> {
+    pub fn resolver(&self) -> &CachedResolver<DHTResolver> {
         &self.resolver
     }
-}
 
-impl<N: Node> DHTRegistry<N> {
     /// Stores a card at an explicitly selected version.
     pub async fn register(
         &self,
@@ -73,14 +71,12 @@ impl<N: Node> DHTRegistry<N> {
             .with_sequence_number(version)
             .build()?;
 
-        self.node
-            .store_value(&value, version, true)
-            .await
-            .map_err(Into::into)
+        self.node.store_value(&value, version, true).await?;
+        Ok(())
     }
 }
 
-impl<N: Node> Registry for DHTRegistry<N> {
+impl Registry for DHTRegistry {
     async fn publish(
         &self,
         identity: &CryptoIdentity,
@@ -94,7 +90,7 @@ impl<N: Node> Registry for DHTRegistry<N> {
             return Err(StateError::new("card is not genuine"));
         }
 
-        let kept = self.node.get_value(card.id()).await.map_err(Into::into)?;
+        let kept = self.node.get_value(card.id()).await?;
         let found = self
             .node
             .find_value(card.id(), -1, None)
@@ -114,19 +110,14 @@ impl<N: Node> Registry for DHTRegistry<N> {
     }
 
     async fn get_published(&self, id: &Id) -> Result<Option<PublishedCard>> {
-        Ok(self
-            .node
-            .get_value(id)
-            .await
-            .map_err(Into::into)?
-            .map(|value| {
-                let card = Card::try_from(value.data()).ok();
-                PublishedCard::new(value.sequence_number(), card)
-            }))
+        Ok(self.node.get_value(id).await?.map(|value| {
+            let card = Card::try_from(value.data()).ok();
+            PublishedCard::new(value.sequence_number(), card)
+        }))
     }
 
     async fn unpublish(&self, id: &Id) -> Result<bool> {
-        let removed = self.node.remove_value(id).await.map_err(Into::into)?;
+        let removed = self.node.remove_value(id).await?;
         self.resolver.invalidate(id);
         Ok(removed)
     }
@@ -140,8 +131,8 @@ impl<N: Node> Registry for DHTRegistry<N> {
     }
 }
 
-impl<N: Node> RegistryResolver for DHTRegistry<N> {
-    type Resolver = CachedResolver<DHTResolver<N>>;
+impl RegistryResolver for DHTRegistry {
+    type Resolver = CachedResolver<DHTResolver>;
 
     fn resolver(&self) -> &Self::Resolver {
         &self.resolver

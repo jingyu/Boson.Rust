@@ -21,7 +21,6 @@
 use futures::{stream::FuturesUnordered, StreamExt};
 use log::{debug, info, warn};
 use std::{
-    convert::Infallible,
     fs,
     fs::File,
     io::Write,
@@ -49,11 +48,14 @@ use crate::{
     version, NodeOptions,
 };
 use boson_api::{
-    logger,
-    errors::{ArgumentError, IOError, NotImplemented, Result, StateError},
-    signature, BoxHandler, ConnectionStatus, ConnectionStatusListener, CryptoContext,
-    CryptoIdentity, Id, Identity, ListenerRegistration, LookupOption, Network, Node, NodeInfo,
-    PeerInfo, SubscriptionListener, Value,
+    errors::{
+        ArgumentError, DBError, IOError, MalformedError, NetworkError, NotImplemented,
+        PermissionError, ProtocolError, Result,
+    },
+    logger, signature, BoxFuture, BoxHandler, ConnectionStatus, ConnectionStatusListener,
+    CryptoContext, CryptoIdentity, Id, Identity, ListenerRegistration, LookupOption, Network,
+    Node, NodeError, NodeErrorKind, NodeInfo, NodeResult, PeerInfo, Subscription,
+    SubscriptionListener, Value,
 };
 
 const MAX_PEER_AGE: Duration = Duration::from_millis(120 * 60 * 1000); // 2 hours in milliseconds
@@ -201,11 +203,14 @@ impl KadNode {
     }
 
     #[inline]
-    fn check_running(&self) -> Result<()> {
+    fn check_running(&self) -> NodeResult<()> {
         if self.is_running() {
             Ok(())
         } else {
-            Err(StateError::new("kadNode is not running"))
+            Err(NodeError::plain(
+                NodeErrorKind::NotRunning,
+                "KadNode is not running",
+            ))
         }
     }
 
@@ -370,103 +375,111 @@ impl KadNode {
 }
 
 impl Node for KadNode {
-    type Error = boson_api::Error;
-    type Subscription = Infallible;
+    fn start(&self) -> BoxFuture<'_, NodeResult<()>> {
+        Box::pin(async move {
+            let _lifecycle = self.lifecycle.lock().await;
+            if self.is_running() {
+                return Err(NodeError::plain(
+                    NodeErrorKind::AlreadyRunning,
+                    "KadNode is already running.",
+                ));
+            };
 
-    async fn start(&self) -> Result<()> {
-        let _lifecycle = self.lifecycle.lock().await;
-        if self.is_running() {
-            return Err(StateError::new("KadNode is already running."));
-        };
-
-        {
-            let dbpath = self
-                .database_uri
-                .to_str()
-                .ok_or_else(|| IOError::new("Database path contains invalid UTF-8"))?;
-            let mut locked = self.storage.lock().unwrap();
-            locked.open(dbpath)?;
-            locked.initialize(MAX_VALUE_AGE, MAX_PEER_AGE)?
-        }
-
-        let options = node_verticle::VerticleOptions::default();
-        let client = node_verticle::deploy(options)?;
-        *self.timer_verticle.lock().unwrap() = Some(Arc::new(client));
-
-        if let Err(e) = self.setup_periodic_tasks().await {
-            self.shutdown_components().await;
-            return Err(e);
-        }
-
-        let listener = Arc::new(DefaultConnectionStatusListener {
-            listeners: self.listeners.clone(),
-        });
-
-        let options = dht_verticle::VerticleOptions {
-            identity: self.identity.identity(),
-            storage: self.storage.clone(),
-            token_man: self.token_man.clone(),
-            bootstrap_nodes: self.options.bootstrap_nodes().to_vec(),
-            listener,
-            developer_mode: self.options.developer_mode(),
-        };
-        let data_dir = self.options.data_dir();
-        let port = self.options.port();
-        let host4 = self.options.host4();
-        let host6 = self.options.host6();
-
-        let cb = async move |host: Option<&str>| {
-            if let Some(host) = host {
-                dht_verticle::deploy(options.clone(), data_dir, Network::IPv4, host.into(), port)
-                    .await
-                    .map(|v| Some(v))
-            } else {
-                Ok(None)
+            {
+                let dbpath = self.database_uri.to_str().ok_or_else(|| {
+                    NodeError::plain(
+                        NodeErrorKind::Storage,
+                        "Database path contains invalid UTF-8",
+                    )
+                })?;
+                let mut locked = self.storage.lock().unwrap();
+                locked.open(dbpath).map_err(map_dht_error)?;
+                locked
+                    .initialize(MAX_VALUE_AGE, MAX_PEER_AGE)
+                    .map_err(map_dht_error)?;
             }
-        };
 
-        let result = tokio::join!(cb(host4), cb(host6));
+            let options = node_verticle::VerticleOptions::default();
+            let client = node_verticle::deploy(options).map_err(map_dht_error)?;
+            *self.timer_verticle.lock().unwrap() = Some(Arc::new(client));
 
-        let mut deployment_error = None;
-        match result.0 {
-            Ok(Some(v)) => {
-                *self.dht4.lock().unwrap() = Some(Arc::new(v));
+            if let Err(e) = self.setup_periodic_tasks().await {
+                self.shutdown_components().await;
+                return Err(map_dht_error(e));
             }
-            Err(e) => deployment_error = Some(e),
-            _ => {}
-        }
-        match result.1 {
-            Ok(Some(v)) => {
-                *self.dht6.lock().unwrap() = Some(Arc::new(v));
-            }
-            Err(e) if deployment_error.is_none() => deployment_error = Some(e),
-            _ => {}
-        }
-        if let Some(e) = deployment_error {
-            self.shutdown_components().await;
-            return Err(e);
-        }
 
-        *self.running.lock().unwrap() = true;
-        info!("Kademlia node started.");
-        Ok(())
+            let listener = Arc::new(DefaultConnectionStatusListener {
+                listeners: self.listeners.clone(),
+            });
+
+            let options = dht_verticle::VerticleOptions {
+                identity: self.identity.identity(),
+                storage: self.storage.clone(),
+                token_man: self.token_man.clone(),
+                bootstrap_nodes: self.options.bootstrap_nodes().to_vec(),
+                listener,
+                developer_mode: self.options.developer_mode(),
+            };
+            let data_dir = self.options.data_dir();
+            let port = self.options.port();
+            let host4 = self.options.host4();
+            let host6 = self.options.host6();
+
+            let cb = async move |host: Option<&str>| {
+                if let Some(host) = host {
+                    dht_verticle::deploy(options.clone(), data_dir, Network::IPv4, host.into(), port)
+                        .await
+                        .map(Some)
+                } else {
+                    Ok(None)
+                }
+            };
+
+            let result = tokio::join!(cb(host4), cb(host6));
+
+            let mut deployment_error = None;
+            match result.0 {
+                Ok(Some(v)) => {
+                    *self.dht4.lock().unwrap() = Some(Arc::new(v));
+                }
+                Err(e) => deployment_error = Some(e),
+                _ => {}
+            }
+            match result.1 {
+                Ok(Some(v)) => {
+                    *self.dht6.lock().unwrap() = Some(Arc::new(v));
+                }
+                Err(e) if deployment_error.is_none() => deployment_error = Some(e),
+                _ => {}
+            }
+            if let Some(e) = deployment_error {
+                self.shutdown_components().await;
+                return Err(map_dht_error(e));
+            }
+
+            *self.running.lock().unwrap() = true;
+            info!("Kademlia node started.");
+            Ok(())
+        })
     }
 
-    async fn stop(&self) -> Result<()> {
-        let _lifecycle = self.lifecycle.lock().await;
+    fn stop(&self) -> BoxFuture<'_, NodeResult<()>> {
+        Box::pin(async move {
+            let _lifecycle = self.lifecycle.lock().await;
 
-        debug!("Kademlia node is stopping ....");
-        if !self.is_running() {
-            return Ok(());
-        }
-        *self.running.lock().unwrap() = false;
+            debug!("Kademlia node is stopping ....");
+            if !self.is_running() {
+                return Ok(());
+            }
+            *self.running.lock().unwrap() = false;
 
-        self.shutdown_components().await;
+            self.shutdown_components().await;
 
-        info!("Kademlia node stopped.");
-        logger::cleanup();
+            info!("Kademlia node stopped.");
+            logger::cleanup();
 
-        Ok(())
+            Ok(())
+        })
     }
 
     fn node_info(&self) -> Option<NodeInfo> {
@@ -494,418 +507,508 @@ impl Node for KadNode {
     }
 
     fn default_lookup_option(&self) -> LookupOption {
-        self.lookup_option.lock().unwrap().clone()
+        *self.lookup_option.lock().unwrap()
     }
 
     fn add_connection_status_listener(
         &self,
-        listener: impl ConnectionStatusListener + 'static,
-    ) -> impl ListenerRegistration + 'static {
-        let entry: Arc<RegisteredConnectionStatusListener> =
-            Arc::new(RegisteredConnectionStatusListener {
-                closed: AtomicBool::new(false),
-                listener,
-            });
+        listener: Box<dyn ConnectionStatusListener>,
+    ) -> Box<dyn ListenerRegistration> {
+        let entry = Arc::new(RegisteredConnectionStatusListener {
+            closed: AtomicBool::new(false),
+            listener,
+        });
         let registration = KadListenerRegistration {
             entry: Some(Arc::downgrade(&entry)),
             listeners: Arc::downgrade(&self.listeners),
         };
         self.listeners.lock().unwrap().push(entry);
-        registration
+        Box::new(registration)
     }
 
     fn is_running(&self) -> bool {
         *self.running.lock().unwrap()
     }
 
-    async fn bootstrap(&self, nodes: &[NodeInfo]) -> Result<()> {
-        self.check_running()?;
+    fn bootstrap<'a>(&'a self, nodes: &'a [NodeInfo]) -> BoxFuture<'a, NodeResult<()>> {
+        Box::pin(async move {
+            self.check_running()?;
 
-        let cb = async move |dht: Option<Arc<DHTVerticleClient>>| {
-            let nodes = nodes.to_vec();
+            let cb = async move |dht: Option<Arc<DHTVerticleClient>>| {
+                let nodes = nodes.to_vec();
 
-            if let Some(dht) = dht {
-                dht.bootstrap(nodes).await
-            } else {
-                Ok(())
-            }
-        };
+                if let Some(dht) = dht {
+                    dht.bootstrap(nodes).await
+                } else {
+                    Ok(())
+                }
+            };
 
-        let dht4 = self.dht4.lock().unwrap().clone();
-        let dht6 = self.dht6.lock().unwrap().clone();
+            let dht4 = self.dht4.lock().unwrap().clone();
+            let dht6 = self.dht6.lock().unwrap().clone();
 
-        let result = tokio::join!(cb(dht4), cb(dht6));
-        for item in [result.0, result.1] {
-            item?;
-        }
-        Ok(())
-    }
-
-    async fn find_node(
-        &self,
-        target: &Id,
-        lookup_option: Option<LookupOption>,
-    ) -> Result<Option<NodeInfo>> {
-        self.check_running()?;
-
-        let option = self.lookup_option(lookup_option);
-        let cb = async move |dht: Option<Arc<DHTVerticleClient>>| {
-            let target = target.clone();
-            if let Some(dht) = dht {
-                dht.find_node(target, option).await
-            } else {
-                Ok(None)
-            }
-        };
-
-        let dht4 = self.dht4.lock().unwrap().clone();
-        let dht6 = self.dht6.lock().unwrap().clone();
-
-        if option == LookupOption::Conservative {
             let result = tokio::join!(cb(dht4), cb(dht6));
-
-            let mut addr4 = None;
-            let mut addr6 = None;
-            if let Some(n4) = result.0? {
-                addr4 = n4.address4().map(|v| v.clone());
+            for item in [result.0, result.1] {
+                item.map_err(map_dht_error)?;
             }
-            if let Some(n6) = result.1? {
-                addr6 = n6.address6().map(|v| v.clone());
-            }
-
-            if addr4.is_none() && addr6.is_none() {
-                return Ok(None);
-            }
-
-            let id = target.clone();
-            NodeInfo::with_addresses(id, addr4, addr6).map(|v| Some(v))
-        } else {
-            tokio::select!(
-                v = cb(dht4), if dht4.is_some() => v,
-                v = cb(dht6), if dht6.is_some() => v,
-            )
-        }
+            Ok(())
+        })
     }
 
-    async fn find_value(
-        &self,
-        value_id: &Id,
+    fn find_node<'a>(
+        &'a self,
+        target: &'a Id,
+        lookup_option: Option<LookupOption>,
+    ) -> BoxFuture<'a, NodeResult<Option<NodeInfo>>> {
+        Box::pin(async move {
+            self.check_running()?;
+
+            let option = self.lookup_option(lookup_option);
+            let cb = async move |dht: Option<Arc<DHTVerticleClient>>| {
+                let target = *target;
+                if let Some(dht) = dht {
+                    dht.find_node(target, option).await
+                } else {
+                    Ok(None)
+                }
+            };
+
+            let dht4 = self.dht4.lock().unwrap().clone();
+            let dht6 = self.dht6.lock().unwrap().clone();
+
+            if option == LookupOption::Conservative {
+                let result = tokio::join!(cb(dht4), cb(dht6));
+
+                let mut addr4 = None;
+                let mut addr6 = None;
+                if let Some(n4) = result.0.map_err(map_dht_error)? {
+                    addr4 = n4.address4().copied();
+                }
+                if let Some(n6) = result.1.map_err(map_dht_error)? {
+                    addr6 = n6.address6().copied();
+                }
+
+                if addr4.is_none() && addr6.is_none() {
+                    return Ok(None);
+                }
+
+                NodeInfo::with_addresses(*target, addr4, addr6)
+                    .map(Some)
+                    .map_err(map_dht_error)
+            } else {
+                tokio::select!(
+                    v = cb(dht4), if dht4.is_some() => v,
+                    v = cb(dht6), if dht6.is_some() => v,
+                )
+                .map_err(map_dht_error)
+            }
+        })
+    }
+
+    fn find_value<'a>(
+        &'a self,
+        value_id: &'a Id,
         expected_seq: i32,
         lookup_option: Option<LookupOption>,
-    ) -> Result<Option<Value>> {
-        if expected_seq < -1 {
-            return Err(ArgumentError::new(format!(
-                "Invalid expected sequence number: {expected_seq}, must be larger than or equal to -1")));
-        }
-
-        self.check_running()?;
-
-        let target = value_id.clone();
-        let option = self.lookup_option(lookup_option);
-        let dht4 = self.dht4.lock().unwrap().clone();
-        let dht6 = self.dht6.lock().unwrap().clone();
-
-        let mut ev = EligibleValue::new(target, expected_seq);
-
-        let value = self.storage.lock().unwrap().get_value(&target)?;
-        if let Some(v) = value {
-            let is_mutable = v.is_mutable();
-            ev.update(v, false);
-
-            if !is_mutable {
-                return Ok(ev.value());
+    ) -> BoxFuture<'a, NodeResult<Option<Value>>> {
+        Box::pin(async move {
+            if expected_seq < -1 {
+                return Err(NodeError::plain(
+                    NodeErrorKind::InvalidInput,
+                    format!(
+                        "Invalid expected sequence number: {expected_seq}, must be larger than or equal to -1"
+                    ),
+                ));
             }
-            if option != LookupOption::Conservative && !ev.is_empty() {
-                return Ok(ev.value());
+
+            self.check_running()?;
+
+            let target = *value_id;
+            let option = self.lookup_option(lookup_option);
+            let dht4 = self.dht4.lock().unwrap().clone();
+            let dht6 = self.dht6.lock().unwrap().clone();
+
+            let mut ev = EligibleValue::new(target, expected_seq);
+
+            let value = self
+                .storage
+                .lock()
+                .unwrap()
+                .get_value(&target)
+                .map_err(map_dht_error)?;
+            if let Some(v) = value {
+                let is_mutable = v.is_mutable();
+                ev.update(v, false);
+
+                if !is_mutable {
+                    return Ok(ev.value());
+                }
+                if option != LookupOption::Conservative && !ev.is_empty() {
+                    return Ok(ev.value());
+                }
             }
-        }
 
-        let cb = async move |dht: Option<Arc<DHTVerticleClient>>| {
-            if let Some(dht) = dht {
-                dht.find_value(target, expected_seq, option).await
-            } else {
-                Ok(None)
+            let cb = async move |dht: Option<Arc<DHTVerticleClient>>| {
+                if let Some(dht) = dht {
+                    dht.find_value(target, expected_seq, option).await
+                } else {
+                    Ok(None)
+                }
+            };
+
+            let rc = tokio::select!(
+                v = cb(dht4), if dht4.is_some() => v,
+                v = cb(dht6), if dht6.is_some() => v,
+            );
+
+            if let Some(value) = rc.map_err(map_dht_error)? {
+                ev.update(value, true);
             }
-        };
 
-        let rc = tokio::select!(
-            v = cb(dht4), if dht4.is_some() => v,
-            v = cb(dht6), if dht6.is_some() => v,
-        );
+            if !ev.is_empty() && ev.is_latest() {
+                if let Err(e) = self
+                    .storage
+                    .lock()
+                    .unwrap()
+                    .put_value(ev.value().unwrap(), false)
+                {
+                    warn!("Failed to cache value {} from lookup: {e}", target);
+                }
+            }
 
-        if let Some(value) = rc? {
-            ev.update(value, true);
-        }
+            Ok(ev.value())
+        })
+    }
 
-        if !ev.is_empty() && ev.is_latest() {
+    fn find_peer<'a>(
+        &'a self,
+        peer_id: &'a Id,
+        expected_seq: i32,
+        expected_count: usize,
+        lookup_option: Option<LookupOption>,
+    ) -> BoxFuture<'a, NodeResult<Vec<PeerInfo>>> {
+        Box::pin(async move {
+            if expected_seq < -1 {
+                return Err(NodeError::plain(
+                    NodeErrorKind::InvalidInput,
+                    format!(
+                        "Invalid expected sequence number: {expected_seq}, must be larger than or equal to -1"
+                    ),
+                ));
+            }
+            if expected_count == 0 {
+                return Err(NodeError::plain(
+                    NodeErrorKind::InvalidInput,
+                    format!("Invalid expected count: {expected_count}, must be larger than 0"),
+                ));
+            }
+            if expected_count > i32::MAX as usize {
+                return Err(NodeError::plain(
+                    NodeErrorKind::InvalidInput,
+                    format!(
+                        "Invalid expected count: {expected_count}, must be less than or equal to {}",
+                        i32::MAX
+                    ),
+                ));
+            }
+            self.check_running()?;
+
+            let target = *peer_id;
+            let option = self.lookup_option(lookup_option);
+            let dht4 = self.dht4.lock().unwrap().clone();
+            let dht6 = self.dht6.lock().unwrap().clone();
+
+            let mut ep = EligiblePeers::new(target, expected_seq, expected_count);
+
+            let peers = self
+                .storage
+                .lock()
+                .unwrap()
+                .get_peers_with_expected_seq(&target, expected_seq, expected_count as i32)
+                .map_err(map_dht_error)?;
+
+            ep.add(peers, false);
+            ep.prune();
+
+            if !ep.is_empty() {
+                if option == LookupOption::Local {
+                    return Ok(ep.peers());
+                }
+                if option != LookupOption::Conservative
+                    && expected_seq >= 0
+                    && ep.reached_capacity()
+                {
+                    return Ok(ep.peers());
+                }
+            }
+
+            let cb = async move |dht: Option<Arc<DHTVerticleClient>>| {
+                if let Some(dht) = dht {
+                    dht.find_peer(target, expected_seq, expected_count, option)
+                        .await
+                } else {
+                    Ok(Vec::new())
+                }
+            };
+
+            let rc = tokio::select!(
+                v = cb(dht4), if dht4.is_some() => v,
+                v = cb(dht6), if dht6.is_some() => v,
+            );
+
+            ep.add(rc.map_err(map_dht_error)?, true);
+            ep.prune();
+
+            if !ep.is_empty() && ep.is_latest() {
+                if let Err(e) = self.storage.lock().unwrap().put_peers(ep.peers()) {
+                    warn!("Failed to cache peers for {} from lookup: {e}", target);
+                }
+            }
+            Ok(ep.peers())
+        })
+    }
+
+    fn store_value<'a>(
+        &'a self,
+        value: &'a Value,
+        expected_seq: i32,
+        persistent: bool,
+    ) -> BoxFuture<'a, NodeResult<()>> {
+        Box::pin(async move {
+            if !value.is_valid() {
+                return Err(NodeError::plain(
+                    NodeErrorKind::InvalidInput,
+                    "The value failed validation.",
+                ));
+            }
+            if expected_seq < -1 {
+                return Err(NodeError::plain(
+                    NodeErrorKind::InvalidInput,
+                    format!(
+                        "Invalid expected sequence number: {expected_seq}, must be larger than or equal to -1"
+                    ),
+                ));
+            }
+            if value.sequence_number() < 0 {
+                return Err(NodeError::plain(
+                    NodeErrorKind::InvalidInput,
+                    format!(
+                        "Invalid value sequence number: {}, must be larger than or equal to 0",
+                        value.sequence_number()
+                    ),
+                ));
+            }
+            self.check_running()?;
+
+            let value_id = value.id();
+            let result = self
+                .storage
+                .lock()
+                .unwrap()
+                .get_value(&value_id)
+                .map_err(map_dht_error)?;
+            if let Some(ref existing) = result {
+                check_value_validity(existing, value, expected_seq).map_err(map_dht_error)?;
+            };
+
+            // store the value in local node.
+            self.storage
+                .lock()
+                .unwrap()
+                .put_value(value.clone(), persistent)
+                .map_err(map_dht_error)?;
+
+            // store the value to the network.
+            let dht4 = self.dht4.lock().unwrap().clone();
+            let dht6 = self.dht6.lock().unwrap().clone();
+
+            let cb = async move |dht: Option<Arc<DHTVerticleClient>>| {
+                let value = value.clone();
+
+                if let Some(dht) = dht {
+                    dht.store_value(value, expected_seq).await
+                } else {
+                    Ok(())
+                }
+            };
+            let result = tokio::join!(cb(dht4), cb(dht6),);
+
+            for item in [result.0, result.1] {
+                item.map_err(map_dht_error)?;
+            }
+
             if let Err(e) = self
                 .storage
                 .lock()
                 .unwrap()
-                .put_value(ev.value().unwrap(), false)
+                .update_value_announced_time(&value_id)
             {
-                warn!("Failed to cache value {} from lookup: {e}", target);
+                warn!(
+                    "Stored value {} but failed to update its announcement time: {e}",
+                    value_id
+                );
             }
-        }
-
-        Ok(ev.value())
+            Ok(())
+        })
     }
 
-    async fn find_peer(
-        &self,
-        peer_id: &Id,
-        expected_seq: i32,
-        expected_count: usize,
-        lookup_option: Option<LookupOption>,
-    ) -> Result<Vec<PeerInfo>> {
-        if expected_seq < -1 {
-            return Err(ArgumentError::new(format!(
-                "Invalid expected sequence number: {expected_seq}, must be larger than or equal to -1")));
-        }
-        if expected_count == 0 {
-            return Err(ArgumentError::new(format!(
-                "Invalid expected count: {expected_count}, must be larger than 0"
-            )));
-        }
-        if expected_count > i32::MAX as usize {
-            return Err(ArgumentError::new(format!(
-                "Invalid expected count: {expected_count}, must be less than or equal to {}",
-                i32::MAX
-            )));
-        }
-        self.check_running()?;
-
-        let target = peer_id.clone();
-        let option = self.lookup_option(lookup_option);
-        let dht4 = self.dht4.lock().unwrap().clone();
-        let dht6 = self.dht6.lock().unwrap().clone();
-
-        let mut ep = EligiblePeers::new(target, expected_seq, expected_count);
-
-        let peers = self.storage.lock().unwrap().get_peers_with_expected_seq(
-            &target,
-            expected_seq,
-            expected_count as i32,
-        )?;
-
-        ep.add(peers, false);
-        ep.prune();
-
-        if !ep.is_empty() {
-            if option == LookupOption::Local {
-                return Ok(ep.peers());
-            }
-            if option != LookupOption::Conservative && expected_seq >= 0 && ep.reached_capacity() {
-                return Ok(ep.peers());
-            }
-        }
-
-        let cb = async move |dht: Option<Arc<DHTVerticleClient>>| {
-            if let Some(dht) = dht {
-                dht.find_peer(target, expected_seq, expected_count, option)
-                    .await
-            } else {
-                Ok(Vec::new())
-            }
-        };
-
-        let rc = tokio::select!(
-            v = cb(dht4), if dht4.is_some() => v,
-            v = cb(dht6), if dht6.is_some() => v,
-        );
-
-        ep.add(rc?, true);
-        ep.prune();
-
-        if !ep.is_empty() && ep.is_latest() {
-            if let Err(e) = self.storage.lock().unwrap().put_peers(ep.peers()) {
-                warn!("Failed to cache peers for {} from lookup: {e}", target);
-            }
-        }
-        Ok(ep.peers())
-    }
-
-    async fn store_value(
-        &self,
-        value: &Value,
+    fn announce_peer<'a>(
+        &'a self,
+        peer: &'a PeerInfo,
         expected_seq: i32,
         persistent: bool,
-    ) -> Result<()> {
-        if !value.is_valid() {
-            return Err(ArgumentError::new("The value failed validation."));
-        }
-        if expected_seq < -1 {
-            return Err(ArgumentError::new(format!(
-                "Invalid expected sequence number: {expected_seq}, must be larger than or equal to -1")));
-        }
-        if value.sequence_number() < 0 {
-            return Err(ArgumentError::new(format!(
-                "Invalid value sequence number: {}, must be larger than or equal to 0",
-                value.sequence_number()
-            )));
-        }
-        self.check_running()?;
-
-        let value_id = value.id();
-        let result = self.storage.lock().unwrap().get_value(&value_id)?;
-        if let Some(ref existing) = result {
-            let _ = check_value_validity(existing, value, expected_seq)?;
-        };
-
-        // store the value in local node.
-        self.storage
-            .lock()
-            .unwrap()
-            .put_value(value.clone(), persistent)?;
-
-        // store the value to the network.
-        let dht4 = self.dht4.lock().unwrap().clone();
-        let dht6 = self.dht6.lock().unwrap().clone();
-
-        let cb = async move |dht: Option<Arc<DHTVerticleClient>>| {
-            let value = value.clone();
-
-            if let Some(dht) = dht {
-                dht.store_value(value, expected_seq).await
-            } else {
-                Ok(())
+    ) -> BoxFuture<'a, NodeResult<()>> {
+        Box::pin(async move {
+            if !peer.is_valid() {
+                return Err(NodeError::plain(
+                    NodeErrorKind::InvalidInput,
+                    "The peer is verified to be invalid.",
+                ));
             }
-        };
-        let result = tokio::join!(cb(dht4), cb(dht6),);
+            if expected_seq < -1 {
+                return Err(NodeError::plain(
+                    NodeErrorKind::InvalidInput,
+                    format!("Invalid expected sequence number: {expected_seq}"),
+                ));
+            }
+            self.check_running()?;
 
-        for item in [result.0, result.1] {
-            item?;
-        }
+            let result = self
+                .storage
+                .lock()
+                .unwrap()
+                .get_peer(peer.id(), peer.fingerprint())
+                .map_err(map_dht_error)?;
 
-        if let Err(e) = self
-            .storage
-            .lock()
-            .unwrap()
-            .update_value_announced_time(&value_id)
-        {
-            warn!(
-                "Stored value {} but failed to update its announcement time: {e}",
-                value_id
-            );
-        }
-        Ok(())
+            // check the peer validity.
+            if let Some(ref existing) = result {
+                check_peer_validity(existing, peer, expected_seq).map_err(map_dht_error)?;
+            }
+
+            // store the new peer locally.
+            self.storage
+                .lock()
+                .unwrap()
+                .put_peer(peer.clone(), persistent)
+                .map_err(map_dht_error)?;
+
+            // announce the peer to the network.
+            let dht4 = self.dht4.lock().unwrap().clone();
+            let dht6 = self.dht6.lock().unwrap().clone();
+
+            let cb = async move |dht: Option<Arc<DHTVerticleClient>>| {
+                let peer = peer.clone();
+
+                if let Some(dht) = dht {
+                    dht.announce_peer(peer, expected_seq).await
+                } else {
+                    Ok(())
+                }
+            };
+
+            let result = tokio::join!(cb(dht4), cb(dht6),);
+            for item in [result.0, result.1] {
+                item.map_err(map_dht_error)?;
+            }
+
+            if let Err(e) = self
+                .storage
+                .lock()
+                .unwrap()
+                .update_peer_announced_time(peer.id(), peer.fingerprint())
+            {
+                warn!(
+                    "Stored peer {} but failed to update its announcement time: {e}",
+                    peer.id()
+                );
+            }
+            Ok(())
+        })
     }
 
-    async fn announce_peer(
-        &self,
-        peer: &PeerInfo,
-        expected_seq: i32,
-        persistent: bool,
-    ) -> Result<()> {
-        if !peer.is_valid() {
-            return Err(ArgumentError::new("The peer is verified to be invalid."));
-        }
-        if expected_seq < -1 {
-            return Err(ArgumentError::new(format!(
-                "Invalid expected sequence number: {expected_seq}"
-            )));
-        }
-        self.check_running()?;
-
-        let result = self
-            .storage
-            .lock()
-            .unwrap()
-            .get_peer(peer.id(), peer.fingerprint())?;
-
-        // check the peer validity.
-        if let Some(ref existing) = result {
-            let _ = check_peer_validity(existing, peer, expected_seq)?;
-        }
-
-        // store the new peer locally.
-        self.storage
-            .lock()
-            .unwrap()
-            .put_peer(peer.clone(), persistent)?;
-
-        // announce the peer to the network.
-        let dht4 = self.dht4.lock().unwrap().clone();
-        let dht6 = self.dht6.lock().unwrap().clone();
-
-        let cb = async move |dht: Option<Arc<DHTVerticleClient>>| {
-            let peer = peer.clone();
-
-            if let Some(dht) = dht {
-                dht.announce_peer(peer, expected_seq).await
-            } else {
-                Ok(())
-            }
-        };
-
-        let result = tokio::join!(cb(dht4), cb(dht6),);
-        for item in [result.0, result.1] {
-            item?;
-        }
-
-        if let Err(e) = self
-            .storage
-            .lock()
-            .unwrap()
-            .update_peer_announced_time(peer.id(), peer.fingerprint())
-        {
-            warn!(
-                "Stored peer {} but failed to update its announcement time: {e}",
-                peer.id()
-            );
-        }
-        Ok(())
-    }
-
-    async fn subscribe_value(
-        &self,
-        _id: &Id,
+    fn subscribe_value<'a>(
+        &'a self,
+        _id: &'a Id,
         _known_seq: i32,
-        _listener: impl SubscriptionListener<Value> + 'static,
-    ) -> Result<Infallible> {
-        Err(NotImplemented::new(
-            "DHT value subscriptions are not implemented",
-        ))
+        _listener: Box<dyn SubscriptionListener<Value>>,
+    ) -> BoxFuture<'a, NodeResult<Box<dyn Subscription>>> {
+        Box::pin(async {
+            Err(NodeError::from_boxed(
+                NodeErrorKind::Unsupported,
+                NotImplemented::new("DHT value subscriptions are not implemented"),
+            ))
+        })
     }
 
-    async fn subscribe_peer(
-        &self,
-        _id: &Id,
-        _listener: impl SubscriptionListener<PeerInfo> + 'static,
-    ) -> Result<Infallible> {
-        Err(NotImplemented::new(
-            "DHT peer subscriptions are not implemented",
-        ))
+    fn subscribe_peer<'a>(
+        &'a self,
+        _id: &'a Id,
+        _listener: Box<dyn SubscriptionListener<PeerInfo>>,
+    ) -> BoxFuture<'a, NodeResult<Box<dyn Subscription>>> {
+        Box::pin(async {
+            Err(NodeError::from_boxed(
+                NodeErrorKind::Unsupported,
+                NotImplemented::new("DHT peer subscriptions are not implemented"),
+            ))
+        })
     }
 
-    async fn get_value(&self, id: &Id) -> Result<Option<Value>> {
-        self.check_running()?;
-        boson_api::locked!(self.storage).get_value(id)
+    fn get_value<'a>(&'a self, id: &'a Id) -> BoxFuture<'a, NodeResult<Option<Value>>> {
+        Box::pin(async move {
+            self.check_running()?;
+            boson_api::locked!(self.storage)
+                .get_value(id)
+                .map_err(map_dht_error)
+        })
     }
 
-    async fn remove_value(&self, id: &Id) -> Result<bool> {
-        self.check_running()?;
-        boson_api::locked!(self.storage).remove_value(id)
+    fn remove_value<'a>(&'a self, id: &'a Id) -> BoxFuture<'a, NodeResult<bool>> {
+        Box::pin(async move {
+            self.check_running()?;
+            boson_api::locked!(self.storage)
+                .remove_value(id)
+                .map_err(map_dht_error)
+        })
     }
 
-    async fn get_peers(&self, id: &Id) -> Result<Vec<PeerInfo>> {
-        self.check_running()?;
-        boson_api::locked!(self.storage).get_peers(id)
+    fn get_peers<'a>(&'a self, id: &'a Id) -> BoxFuture<'a, NodeResult<Vec<PeerInfo>>> {
+        Box::pin(async move {
+            self.check_running()?;
+            boson_api::locked!(self.storage)
+                .get_peers(id)
+                .map_err(map_dht_error)
+        })
     }
 
-    async fn remove_peers(&self, id: &Id) -> Result<bool> {
-        self.check_running()?;
-        boson_api::locked!(self.storage).remove_peers(id)
+    fn remove_peers<'a>(&'a self, id: &'a Id) -> BoxFuture<'a, NodeResult<bool>> {
+        Box::pin(async move {
+            self.check_running()?;
+            boson_api::locked!(self.storage)
+                .remove_peers(id)
+                .map_err(map_dht_error)
+        })
     }
 
-    async fn get_peer(&self, id: &Id, fingerprint: u64) -> Result<Option<PeerInfo>> {
-        self.check_running()?;
-        boson_api::locked!(self.storage).get_peer(id, fingerprint)
+    fn get_peer<'a>(
+        &'a self,
+        id: &'a Id,
+        fingerprint: u64,
+    ) -> BoxFuture<'a, NodeResult<Option<PeerInfo>>> {
+        Box::pin(async move {
+            self.check_running()?;
+            boson_api::locked!(self.storage)
+                .get_peer(id, fingerprint)
+                .map_err(map_dht_error)
+        })
     }
 
-    async fn remove_peer(&self, id: &Id, fingerprint: u64) -> Result<bool> {
-        self.check_running()?;
-        boson_api::locked!(self.storage).remove_peer(id, fingerprint)
+    fn remove_peer<'a>(&'a self, id: &'a Id, fingerprint: u64) -> BoxFuture<'a, NodeResult<bool>> {
+        Box::pin(async move {
+            self.check_running()?;
+            boson_api::locked!(self.storage)
+                .remove_peer(id, fingerprint)
+                .map_err(map_dht_error)
+        })
     }
 }
 
@@ -1047,11 +1150,35 @@ fn check_peer_validity(old: &PeerInfo, new: &PeerInfo, expected_seq: i32) -> Res
     Ok(())
 }
 
+fn map_dht_error(err: boson_api::Error) -> NodeError {
+    let kind = if err.is::<ArgumentError>() {
+        NodeErrorKind::InvalidInput
+    } else if err.is::<NotImplemented>() {
+        NodeErrorKind::Unsupported
+    } else if err.is::<SeqNotExpected>()
+        || err.is::<SeqNotMonotonic>()
+        || err.is::<ImmutableSubstitutionError>()
+    {
+        NodeErrorKind::PreconditionFailed
+    } else if err.is::<NotOwnerError>() || err.is::<PermissionError>() {
+        NodeErrorKind::Forbidden
+    } else if err.is::<NetworkError>() {
+        NodeErrorKind::Network
+    } else if err.is::<ProtocolError>() || err.is::<MalformedError>() {
+        NodeErrorKind::Protocol
+    } else if err.is::<DBError>() || err.is::<IOError>() {
+        NodeErrorKind::Storage
+    } else {
+        NodeErrorKind::Other
+    };
+    NodeError::from_boxed(kind, err)
+}
+
 type ConnectionStatusListeners = Mutex<Vec<Arc<RegisteredConnectionStatusListener>>>;
 
-struct RegisteredConnectionStatusListener<L: ?Sized = dyn ConnectionStatusListener> {
+struct RegisteredConnectionStatusListener {
     closed: AtomicBool,
-    listener: L,
+    listener: Box<dyn ConnectionStatusListener>,
 }
 
 struct KadListenerRegistration {
@@ -1089,7 +1216,7 @@ impl DefaultConnectionStatusListener {
         let listeners = self.listeners.lock().unwrap().clone();
         for entry in listeners {
             if !entry.closed.load(Ordering::Acquire) {
-                notify(&entry.listener);
+                notify(entry.listener.as_ref());
             }
         }
     }
@@ -1154,8 +1281,10 @@ mod listener_tests {
             listeners: node.listeners.clone(),
         };
         let calls = Arc::new(AtomicUsize::new(0));
-        let mut first = node.add_connection_status_listener(CountingListener(calls.clone()));
-        let second = node.add_connection_status_listener(CountingListener(calls.clone()));
+        let mut first =
+            node.add_connection_status_listener(Box::new(CountingListener(calls.clone())));
+        let second =
+            node.add_connection_status_listener(Box::new(CountingListener(calls.clone())));
 
         dispatcher.connected(Network::IPv4);
         assert_eq!(calls.load(Ordering::Relaxed), 2);
@@ -1174,9 +1303,9 @@ mod listener_tests {
 
     #[test]
     fn closing_during_dispatch_skips_the_pending_callback() {
-        struct CloseNext<R>(Arc<Mutex<Option<R>>>);
+        struct CloseNext(Arc<Mutex<Option<Box<dyn ListenerRegistration>>>>);
 
-        impl<R: ListenerRegistration> ConnectionStatusListener for CloseNext<R> {
+        impl ConnectionStatusListener for CloseNext {
             fn connected(&self, _: Network) {
                 self.0.lock().unwrap().as_mut().unwrap().close();
             }
@@ -1187,10 +1316,11 @@ mod listener_tests {
             listeners: node.listeners.clone(),
         };
         let pending = Arc::new(Mutex::new(None));
-        let _first = node.add_connection_status_listener(CloseNext(pending.clone()));
+        let _first = node.add_connection_status_listener(Box::new(CloseNext(pending.clone())));
         let calls = Arc::new(AtomicUsize::new(0));
-        *pending.lock().unwrap() =
-            Some(node.add_connection_status_listener(CountingListener(calls.clone())));
+        *pending.lock().unwrap() = Some(
+            node.add_connection_status_listener(Box::new(CountingListener(calls.clone()))),
+        );
 
         dispatcher.connected(Network::IPv4);
         assert_eq!(calls.load(Ordering::Relaxed), 0);

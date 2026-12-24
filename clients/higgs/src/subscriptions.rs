@@ -29,7 +29,7 @@ use std::{
     time::Duration,
 };
 
-use boson_api::{Id, PeerInfo, Subscription, SubscriptionListener, Value};
+use boson_api::{BoxFuture, Id, PeerInfo, Subscription, SubscriptionListener, Value};
 use reqwest::{
     Method, Response, StatusCode,
     header::{CONTENT_TYPE, HeaderValue},
@@ -96,13 +96,15 @@ impl Subscription for HiggsSubscription {
         self.state.cancelled.load(Ordering::Acquire)
     }
 
-    async fn cancel(&self) {
-        if self.is_cancelled() {
-            return;
-        }
-        let (done, completed) = oneshot::channel();
-        self.request_cancel(Some(done));
-        let _ = completed.await;
+    fn cancel(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            if self.is_cancelled() {
+                return;
+            }
+            let (done, completed) = oneshot::channel();
+            self.request_cancel(Some(done));
+            let _ = completed.await;
+        })
     }
 }
 
@@ -152,7 +154,7 @@ impl Subscriptions {
         &self,
         id: Id,
         known_seq: i32,
-        listener: impl SubscriptionListener<Value> + 'static,
+        listener: Box<dyn SubscriptionListener<Value>>,
     ) -> Result<HiggsSubscription> {
         self.subscribe(
             Key {
@@ -160,7 +162,7 @@ impl Subscriptions {
                 id,
             },
             known_seq,
-            Listener::Value(Box::new(listener)),
+            Listener::Value(listener),
         )
         .await
     }
@@ -168,7 +170,7 @@ impl Subscriptions {
     pub(crate) async fn peer(
         &self,
         id: Id,
-        listener: impl SubscriptionListener<PeerInfo> + 'static,
+        listener: Box<dyn SubscriptionListener<PeerInfo>>,
     ) -> Result<HiggsSubscription> {
         self.subscribe(
             Key {
@@ -176,7 +178,7 @@ impl Subscriptions {
                 id,
             },
             -1,
-            Listener::Peer(Box::new(listener)),
+            Listener::Peer(listener),
         )
         .await
     }

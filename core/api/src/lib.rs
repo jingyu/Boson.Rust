@@ -31,6 +31,7 @@ pub mod logger;
 pub mod lookup_option;
 pub mod network;
 pub mod node;
+pub mod node_error;
 pub mod node_info;
 pub mod peer_info;
 pub mod subscription;
@@ -49,7 +50,8 @@ pub use crate::{
     identity::Identity,
     lookup_option::LookupOption,
     network::Network,
-    node::Node,
+    node::{BoxFuture, Node, NodeResult},
+    node_error::{NodeError, NodeErrorKind},
     node_info::NodeInfo,
     peer_info::{PeerBuilder, PeerInfo},
     signature::Signature,

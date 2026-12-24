@@ -23,11 +23,11 @@
 use std::{future::Future, str::FromStr, time::Duration};
 
 use boson::{
-    higgs::{self, HiggsError, HiggsNode, Options},
+    higgs::{HiggsError, HiggsNode, Options},
     signature::KeyPair,
     ConnectionStatusListener, CryptoIdentity, EncryptedBuilder, Error, Id, Identity,
-    ImmutableBuilder, ListenerRegistration, LookupOption, Node, NodeInfo, PeerInfo, Result,
-    SignedBuilder, Subscription, SubscriptionListener,
+    ImmutableBuilder, LookupOption, Node, NodeError, NodeErrorKind, NodeInfo, PeerInfo, Result,
+    SignedBuilder, SubscriptionListener,
 };
 use serial_test::serial;
 use tokio::{
@@ -44,26 +44,51 @@ struct ConnectionListener;
 
 impl ConnectionStatusListener for ConnectionListener {}
 
-async fn request<T, F>(send: impl Fn() -> F) -> higgs::Result<T>
+trait RateLimitDelay {
+    fn rate_limit_delay(&self) -> Option<Duration>;
+}
+
+impl RateLimitDelay for HiggsError {
+    fn rate_limit_delay(&self) -> Option<Duration> {
+        match self {
+            HiggsError::RateLimited { retry_after, .. } => *retry_after,
+            _ => None,
+        }
+    }
+}
+
+impl RateLimitDelay for NodeError {
+    fn rate_limit_delay(&self) -> Option<Duration> {
+        (self.kind() == NodeErrorKind::RateLimited)
+            .then(|| {
+                self.downcast_ref::<HiggsError>()
+                    .and_then(HiggsError::retry_after)
+            })
+            .flatten()
+    }
+}
+
+async fn request<T, E, F>(send: impl Fn() -> F) -> std::result::Result<T, E>
 where
-    F: Future<Output = higgs::Result<T>>,
+    E: RateLimitDelay,
+    F: Future<Output = std::result::Result<T, E>>,
 {
     let deadline = Instant::now() + RATE_LIMIT_WAIT;
     let mut result = send().await;
     for backoff in [1, 2, 4, 8] {
         match &result {
-            Err(HiggsError::RateLimited {
-                retry_after: Some(delay),
-                ..
-            }) => {
-                let wait = (*delay).max(Duration::from_secs(backoff));
+            Err(error) => {
+                let Some(delay) = error.rate_limit_delay() else {
+                    break;
+                };
+                let wait = delay.max(Duration::from_secs(backoff));
                 if wait > deadline.saturating_duration_since(Instant::now()) {
                     break;
                 }
                 sleep(wait).await;
                 result = send().await;
             }
-            _ => break,
+            Ok(_) => break,
         }
     }
     result
@@ -82,18 +107,23 @@ async fn returns_rate_limit_immediately_when_retry_after_exceeds_budget() {
     let retry_after = Duration::from_secs(61);
     let mut response = pin!(request(|| {
         attempts.set(attempts.get() + 1);
-        ready(Err::<(), _>(HiggsError::RateLimited {
-            message: "Rate limit exceeded".to_owned(),
-            retry_after: Some(retry_after),
-        }))
+        ready(Err::<(), NodeError>(
+            HiggsError::RateLimited {
+                message: "Rate limit exceeded".to_owned(),
+                retry_after: Some(retry_after),
+            }
+            .into(),
+        ))
     }));
 
     let mut context = Context::from_waker(Waker::noop());
     let Poll::Ready(Err(error)) = response.as_mut().poll(&mut context) else {
         panic!("Expected the rate-limit error on the first poll");
     };
-    assert_eq!(error.status().map(|status| status.as_u16()), Some(429));
-    assert_eq!(error.retry_after(), Some(retry_after));
+    assert_eq!(error.kind(), NodeErrorKind::RateLimited);
+    let source = error.downcast_ref::<HiggsError>().unwrap();
+    assert_eq!(source.status().map(|status| status.as_u16()), Some(429));
+    assert_eq!(source.retry_after(), Some(retry_after));
     assert_eq!(attempts.get(), 1);
 }
 
@@ -130,14 +160,19 @@ fn test_node() -> Result<(HiggsNode, Id)> {
 #[serial]
 async fn connects_to_the_gateway_and_reads_account_storage() -> Result<()> {
     let (node, peer_id) = test_node()?;
-    let mut registration = node.add_connection_status_listener(ConnectionListener);
+    let mut registration = node.add_connection_status_listener(Box::new(ConnectionListener));
     assert!(!node.is_running());
     assert!(node.gateway_info().is_none());
     request(|| node.start()).await?;
     assert!(node.is_running());
     assert!(matches!(
         node.start().await,
-        Err(HiggsError::AlreadyRunning)
+        Err(error)
+            if error.kind() == NodeErrorKind::AlreadyRunning
+                && matches!(
+                    error.downcast_ref::<HiggsError>(),
+                    Some(HiggsError::AlreadyRunning)
+                )
     ));
 
     let result = async {
@@ -274,7 +309,7 @@ async fn round_trips_a_value_and_receives_sse_subscription_status() -> Result<()
                 node.subscribe_value(
                     &target,
                     value.sequence_number(),
-                    WatcherCount(watching.clone()),
+                    Box::new(WatcherCount(watching.clone())),
                 )
             }),
         )
@@ -333,7 +368,15 @@ async fn round_trips_a_value_and_receives_sse_subscription_status() -> Result<()
     ) = result?;
     assert_eq!(subscribed_target, target);
     assert_eq!(status, Some(count));
-    assert!(matches!(conflict, Err(HiggsError::PreconditionFailed(_))));
+    assert!(matches!(
+        conflict,
+        Err(error)
+            if error.kind() == NodeErrorKind::PreconditionFailed
+                && matches!(
+                    error.downcast_ref::<HiggsError>(),
+                    Some(HiggsError::PreconditionFailed(_))
+                )
+    ));
     assert_eq!(found.as_ref(), Some(&value));
     assert_eq!(stored.as_ref(), Some(&value));
     assert_eq!(updated_lookup.as_ref(), Some(&updated));
@@ -396,7 +439,7 @@ async fn stopping_the_node_ends_an_active_peer_subscription() -> Result<()> {
     let result = async {
         let subscription = timeout(
             SUBSCRIPTION_TIMEOUT,
-            request(|| node.subscribe_peer(&target, WatcherCount(watching.clone()))),
+            request(|| node.subscribe_peer(&target, Box::new(WatcherCount(watching.clone())))),
         )
         .await
         .map_err(|_| "Timed out waiting for the gateway's peer subscription status")??;

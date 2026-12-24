@@ -25,7 +25,7 @@ use boson::{
     did::{DHTRegistry, DHTResolver},
     higgs::Options,
     signature::{KeyPair, Signature},
-    HiggsNode, Id, Identity, Result,
+    HiggsNode, Id, Identity, Node, Result,
 };
 
 fn device(key: KeyPair) -> Result<HiggsNode> {
@@ -40,9 +40,10 @@ fn device(key: KeyPair) -> Result<HiggsNode> {
 #[test]
 fn constructs_identifier_registry_and_resolver_with_higgs_node() -> Result<()> {
     let node = Arc::new(device(KeyPair::random())?);
-    let resolver = DHTResolver::new(node.clone());
-    assert_eq!(resolver.node().id(), node.id());
-    let registry = DHTRegistry::new(node, None);
+    let resolver: DHTResolver = DHTResolver::new(node.clone());
+    let dyn_node: &Arc<dyn Node> = resolver.node();
+    assert_eq!(dyn_node.id(), node.id());
+    let registry: DHTRegistry = DHTRegistry::new(node, None);
     let _ = registry.resolver();
     Ok(())
 }

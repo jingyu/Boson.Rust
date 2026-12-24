@@ -24,7 +24,9 @@ use std::{
 };
 
 use crate::{KadNode, NodeOptions};
-use boson_api::{errors::NotImplemented, signature::KeyPair, Identity, Node, PeerInfo, Value};
+use boson_api::{
+    errors::NotImplemented, signature::KeyPair, Identity, Node, NodeErrorKind, PeerInfo, Value,
+};
 
 #[cfg(test)]
 mod tests {
@@ -80,10 +82,20 @@ mod tests {
             .with_data_dir(data_dir.to_str().unwrap());
         let node = KadNode::new(options).unwrap();
 
-        let value = node.subscribe_value(node.id(), -1, |_: &Value| {}).await;
-        let peer = node.subscribe_peer(node.id(), |_: &PeerInfo| {}).await;
-        assert!(matches!(value, Err(error) if error.is::<NotImplemented>()));
-        assert!(matches!(peer, Err(error) if error.is::<NotImplemented>()));
+        let value = node
+            .subscribe_value(node.id(), -1, Box::new(|_: &Value| {}))
+            .await;
+        let peer = node
+            .subscribe_peer(node.id(), Box::new(|_: &PeerInfo| {}))
+            .await;
+        assert!(matches!(
+            value,
+            Err(error) if error.kind() == NodeErrorKind::Unsupported && error.is::<NotImplemented>()
+        ));
+        assert!(matches!(
+            peer,
+            Err(error) if error.kind() == NodeErrorKind::Unsupported && error.is::<NotImplemented>()
+        ));
 
         fs::remove_dir_all(data_dir).unwrap();
     }

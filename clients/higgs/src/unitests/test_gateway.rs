@@ -29,7 +29,7 @@ use std::{
 use crate::{HiggsError, HiggsNode, Options};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use boson_api::{
-    Id, LookupOption, Node, NodeInfo, PeerInfo, SignedBuilder, Subscription, SubscriptionListener,
+    Id, LookupOption, Node, NodeErrorKind, NodeInfo, PeerInfo, SignedBuilder, SubscriptionListener,
     Value, signature::KeyPair,
 };
 use serde_cbor::Value as Cbor;
@@ -75,7 +75,7 @@ impl Gateway {
         json!({ "peerId": peer, "nodeId": self.node_id, "version": "test" })
     }
 
-    async fn start(&self, node: &impl Node) {
+    async fn start(&self, node: &dyn Node) {
         let (result, ()) = tokio::join!(node.start(), async {
             self.request("GET", "/gateway/v1/info")
                 .await
@@ -219,7 +219,15 @@ async fn lifecycle_and_gateway_operations() {
                 .json("200 OK", &gateway.info(id))
                 .await;
         });
-        assert!(matches!(result, Err(HiggsError::GatewayMismatch { .. })));
+        assert!(matches!(
+            result,
+            Err(error)
+                if error.kind() == NodeErrorKind::Protocol
+                    && matches!(
+                        error.downcast_ref::<HiggsError>(),
+                        Some(HiggsError::GatewayMismatch { .. })
+                    )
+        ));
         assert!(!node.is_running());
 
         let (result, ()) = tokio::join!(node.start(), async {
@@ -338,7 +346,15 @@ async fn lifecycle_and_gateway_operations() {
                 .json("200 OK", &java_value(&value))
                 .await;
         });
-        assert!(matches!(result, Err(HiggsError::Protocol(_))));
+        assert!(matches!(
+            result,
+            Err(error)
+                if error.kind() == NodeErrorKind::Protocol
+                    && matches!(
+                        error.downcast_ref::<HiggsError>(),
+                        Some(HiggsError::Protocol(_))
+                    )
+        ));
 
         let (result, ()) = tokio::join!(node.get_peer(peer.id(), 42), async {
             let mut body = json!(peer);
@@ -350,7 +366,15 @@ async fn lifecycle_and_gateway_operations() {
                 .json("200 OK", &body)
                 .await;
         });
-        assert!(matches!(result, Err(HiggsError::Protocol(_))));
+        assert!(matches!(
+            result,
+            Err(error)
+                if error.kind() == NodeErrorKind::Protocol
+                    && matches!(
+                        error.downcast_ref::<HiggsError>(),
+                        Some(HiggsError::Protocol(_))
+                    )
+        ));
 
         let peer_path = format!("/gateway/v1/user/peers/{peer_id}/-1");
         for (status, removed) in [("204 No Content", true), ("404 Not Found", false)] {
@@ -372,9 +396,11 @@ async fn lifecycle_and_gateway_operations() {
                 .await;
         });
         let error = result.unwrap_err();
-        assert!(matches!(error, HiggsError::RateLimited { .. }));
-        assert_eq!(error.status(), Some(reqwest::StatusCode::TOO_MANY_REQUESTS));
-        assert_eq!(error.retry_after(), Some(Duration::from_secs(7)));
+        assert_eq!(error.kind(), NodeErrorKind::RateLimited);
+        let source = error.downcast_ref::<HiggsError>().unwrap();
+        assert!(matches!(source, HiggsError::RateLimited { .. }));
+        assert_eq!(source.status(), Some(reqwest::StatusCode::TOO_MANY_REQUESTS));
+        assert_eq!(source.retry_after(), Some(Duration::from_secs(7)));
 
         let (result, ()) = tokio::join!(higgs.find_value(&id, -1, None), async {
             gateway
@@ -384,8 +410,10 @@ async fn lifecycle_and_gateway_operations() {
                 .await;
         });
         let error = result.unwrap_err();
-        assert!(matches!(error, HiggsError::ServiceBusy { .. }));
-        assert_eq!(error.retry_after(), None);
+        assert_eq!(error.kind(), NodeErrorKind::ServiceBusy);
+        let source = error.downcast_ref::<HiggsError>().unwrap();
+        assert!(matches!(source, HiggsError::ServiceBusy { .. }));
+        assert_eq!(source.retry_after(), None);
         assert_eq!(error.to_string(), "gateway service unavailable");
 
         node.stop().await.unwrap();
@@ -405,20 +433,31 @@ async fn reports_subscription_refusal_and_releases_the_stream() {
         let node = gateway.client();
         gateway.start(&node).await;
         let target = Id::random();
-        let (result, ()) = tokio::join!(node.subscribe_peer(&target, |_: &PeerInfo| {}), async {
-            let request = gateway.request("POST", "/gateway/v1/subscriptions").await;
-            assert_eq!(
-                request.body(),
-                json!({ "targets": [{ "kind": "peer", "id": target }] })
-            );
-            request
-                .json(
-                    "200 OK",
-                    &json!({ "targets": [{ "accepted": false, "reason": "quota exceeded" }] }),
-                )
-                .await;
-        });
-        assert!(matches!(result, Err(HiggsError::Forbidden(reason)) if reason == "quota exceeded"));
+        let (result, ()) = tokio::join!(
+            node.subscribe_peer(&target, Box::new(|_: &PeerInfo| {})),
+            async {
+                let request = gateway.request("POST", "/gateway/v1/subscriptions").await;
+                assert_eq!(
+                    request.body(),
+                    json!({ "targets": [{ "kind": "peer", "id": target }] })
+                );
+                request
+                    .json(
+                        "200 OK",
+                        &json!({ "targets": [{ "accepted": false, "reason": "quota exceeded" }] }),
+                    )
+                    .await;
+            }
+        );
+        assert!(matches!(
+            result,
+            Err(error)
+                if error.kind() == NodeErrorKind::Forbidden
+                    && matches!(
+                        error.downcast_ref::<HiggsError>(),
+                        Some(HiggsError::Forbidden(reason)) if reason == "quota exceeded"
+                    )
+        ));
 
         let (stopped, ()) = tokio::join!(node.stop(), async {
             gateway
@@ -481,7 +520,9 @@ async fn sse_shares_targets_recovers_an_expired_stream_and_cleans_up() {
         let target = value.id();
         let channel = "/gateway/v1/subscriptions/events";
         let (first_listener, mut first_updates) = listener();
-        let (result, stream) = tokio::join!(node.subscribe_value(&target, -1, first_listener), async {
+        let (result, stream) = tokio::join!(
+            node.subscribe_value(&target, -1, Box::new(first_listener)),
+            async {
             register(&gateway, target, -1).await;
             let stream = gateway.request("GET", channel).await;
             assert!(!stream.headers.contains_key("last-event-id"));
@@ -497,7 +538,10 @@ async fn sse_shares_targets_recovers_an_expired_stream_and_cleans_up() {
         assert!(matches!(first_updates.recv().await, Some(Notification::Update(v)) if v.sequence_number() == 1));
 
         let (second_listener, mut second_updates) = listener();
-        let second = node.subscribe_value(&target, 1, second_listener).await.unwrap();
+        let second = node
+            .subscribe_value(&target, 1, Box::new(second_listener))
+            .await
+            .unwrap();
         assert!(matches!(second_updates.recv().await, Some(Notification::Status(3))));
         assert_eq!(second.subscribed_nodes(), 3);
         drop(stream);
@@ -553,7 +597,9 @@ async fn peer_subscription_ends_when_the_reader_is_replaced() {
             .unwrap();
         let id = *peer.id();
         let (listener, mut updates) = listener();
-        let (subscription, mut reader) = tokio::join!(node.subscribe_peer(&id, listener), async {
+        let (subscription, mut reader) = tokio::join!(
+            node.subscribe_peer(&id, Box::new(listener)),
+            async {
             let request = gateway.request("POST", "/gateway/v1/subscriptions").await;
             assert_eq!(
                 request.body(),
@@ -601,8 +647,13 @@ async fn peer_subscription_ends_when_the_reader_is_replaced() {
         assert!(subscription.is_cancelled());
         assert_eq!(subscription.subscribed_nodes(), 0);
         assert!(matches!(
-            node.subscribe_peer(&id, |_: &PeerInfo| {}).await,
-            Err(HiggsError::StreamReplaced)
+            node.subscribe_peer(&id, Box::new(|_: &PeerInfo| {})).await,
+            Err(error)
+                if error.kind() == NodeErrorKind::Protocol
+                    && matches!(
+                        error.downcast_ref::<HiggsError>(),
+                        Some(HiggsError::StreamReplaced)
+                    )
         ));
         node.stop().await.unwrap();
     })
@@ -620,7 +671,10 @@ async fn stop_does_not_block_on_stalled_subscription_requests() {
 
         let subscribe = tokio::spawn({
             let node = node.clone();
-            async move { node.subscribe_value(&target, -1, |_: &Value| {}).await }
+            async move {
+                node.subscribe_value(&target, -1, Box::new(|_: &Value| {}))
+                    .await
+            }
         });
         let _stalled_post = gateway.request("POST", "/gateway/v1/subscriptions").await;
 
@@ -630,7 +684,9 @@ async fn stop_does_not_block_on_stalled_subscription_requests() {
             .unwrap();
         assert!(matches!(
             subscribe.await.unwrap(),
-            Err(HiggsError::NotRunning)
+            Err(error)
+                if error.kind() == NodeErrorKind::NotRunning
+                    && matches!(error.downcast_ref::<HiggsError>(), Some(HiggsError::NotRunning))
         ));
     })
     .await

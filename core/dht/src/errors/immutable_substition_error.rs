@@ -33,6 +33,6 @@ impl Error for ImmutableSubstitutionError {}
 
 impl fmt::Display for ImmutableSubstitutionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Not owner of the peer")
+        write!(f, "Cannot substitute immutable value")
     }
 }

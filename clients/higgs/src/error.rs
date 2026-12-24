@@ -20,6 +20,7 @@
 
 use std::{fmt, sync::Arc, time::Duration};
 
+use boson_api::{NodeError, NodeErrorKind};
 use reqwest::{Response, StatusCode, header::RETRY_AFTER};
 use thiserror::Error;
 
@@ -136,6 +137,35 @@ impl From<reqwest::Error> for HiggsError {
 impl From<serde_json::Error> for HiggsError {
     fn from(error: serde_json::Error) -> Self {
         Self::Decode(Arc::new(error))
+    }
+}
+
+impl From<HiggsError> for NodeError {
+    fn from(error: HiggsError) -> Self {
+        let kind = match &error {
+            HiggsError::InvalidInput(_) | HiggsError::InvalidRequest(_) => {
+                NodeErrorKind::InvalidInput
+            }
+            HiggsError::AlreadyRunning => NodeErrorKind::AlreadyRunning,
+            HiggsError::NotRunning => NodeErrorKind::NotRunning,
+            HiggsError::Unauthorized(_) | HiggsError::Authentication(_) => {
+                NodeErrorKind::Unauthorized
+            }
+            HiggsError::Forbidden(_) => NodeErrorKind::Forbidden,
+            HiggsError::PreconditionFailed(_) => NodeErrorKind::PreconditionFailed,
+            HiggsError::RateLimited { .. } => NodeErrorKind::RateLimited,
+            HiggsError::ServiceBusy { .. } => NodeErrorKind::ServiceBusy,
+            HiggsError::Timeout | HiggsError::GatewayTimeout(_) => NodeErrorKind::Timeout,
+            HiggsError::Tls(_) | HiggsError::Transport(_) => NodeErrorKind::Network,
+            HiggsError::GatewayMismatch { .. }
+            | HiggsError::Decode(_)
+            | HiggsError::Protocol(_)
+            | HiggsError::NotFound(_)
+            | HiggsError::Gateway { .. }
+            | HiggsError::StreamReplaced => NodeErrorKind::Protocol,
+            HiggsError::SubscriptionWorker(_) => NodeErrorKind::Other,
+        };
+        NodeError::new(kind, error)
     }
 }
 

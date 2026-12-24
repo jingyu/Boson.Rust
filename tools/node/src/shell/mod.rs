@@ -296,9 +296,11 @@ pub(crate) async fn run(opts: Options) {
         logger::enable_console_output();
     }
 
-    let _registration = node.add_connection_status_listener(DefaultConnectionStatusListener {
-        readiness: readiness.clone(),
-    });
+    let _registration = node.add_connection_status_listener(Box::new(
+        DefaultConnectionStatusListener {
+            readiness: readiness.clone(),
+        },
+    ));
     if let Err(e) = node.start().await {
         shell_ui.result(format!("Starting node failed: {e}"));
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;

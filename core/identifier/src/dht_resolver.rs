@@ -24,21 +24,21 @@ use boson_api::{Id, LookupOption, Node, Result};
 
 use super::{Card, ResolutionMetadata, ResolutionOptions, ResolutionResult, Resolver};
 
-pub struct DHTResolver<N> {
-    node: Arc<N>,
+pub struct DHTResolver {
+    node: Arc<dyn Node>,
 }
 
-impl<N> DHTResolver<N> {
-    pub fn new(node: Arc<N>) -> Self {
+impl DHTResolver {
+    pub fn new(node: Arc<dyn Node>) -> Self {
         Self { node }
     }
 
-    pub fn node(&self) -> &Arc<N> {
+    pub fn node(&self) -> &Arc<dyn Node> {
         &self.node
     }
 }
 
-impl<N: Node> Resolver for DHTResolver<N> {
+impl Resolver for DHTResolver {
     async fn resolve<'a>(
         &'a self,
         id: &'a Id,
@@ -49,11 +49,7 @@ impl<N: Node> Resolver for DHTResolver<N> {
         } else {
             LookupOption::Optimistic
         };
-        let value = self
-            .node
-            .find_value(id, -1, Some(lookup))
-            .await
-            .map_err(Into::into)?;
+        let value = self.node.find_value(id, -1, Some(lookup)).await?;
         let Some(value) = value else {
             return Ok(ResolutionResult::not_found());
         };

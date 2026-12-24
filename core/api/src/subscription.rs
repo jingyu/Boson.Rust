@@ -20,9 +20,7 @@
 
 //! Value and peer subscriptions shared by Boson nodes.
 
-use std::{convert::Infallible, future::Future};
-
-use crate::Id;
+use crate::{BoxFuture, Id};
 
 /// Receives validated updates for a value or peer subscription.
 ///
@@ -59,24 +57,7 @@ pub trait Subscription: Send + Sync {
     /// Cancels this subscription and waits for its local removal.
     ///
     /// No callback is delivered after this returns. Other subscribers remain active.
-    fn cancel(&self) -> impl Future<Output = ()> + Send;
+    fn cancel(&self) -> BoxFuture<'_, ()>;
 }
 
-/// Lets nodes that cannot create subscriptions use an uninhabited handle type.
-impl Subscription for Infallible {
-    fn target(&self) -> &Id {
-        match *self {}
-    }
-
-    fn subscribed_nodes(&self) -> usize {
-        match *self {}
-    }
-
-    fn is_cancelled(&self) -> bool {
-        match *self {}
-    }
-
-    async fn cancel(&self) {
-        match *self {}
-    }
-}
+const _: Option<&dyn Subscription> = None;

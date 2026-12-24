@@ -25,8 +25,9 @@ use std::{
 };
 
 use boson_api::{
-    ConnectionStatusListener, CryptoContext, CryptoIdentity, Id, Identity, ListenerRegistration,
-    LookupOption, Node, NodeInfo, PeerInfo, SubscriptionListener, Value, signature::KeyPair,
+    BoxFuture, ConnectionStatusListener, CryptoContext, CryptoIdentity, Id, Identity,
+    ListenerRegistration, LookupOption, Node, NodeInfo, NodeResult, PeerInfo, Subscription,
+    SubscriptionListener, Value, signature::KeyPair,
 };
 use reqwest::{Method, StatusCode};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -37,7 +38,7 @@ use url::Url;
 use crate::{
     HiggsError, Result,
     codec::{WirePeer, WireValue, peer_json, value_json},
-    subscriptions::{HiggsSubscription, Subscriptions},
+    subscriptions::Subscriptions,
     transport::{Transport, expect_status, gateway_base, json_body},
 };
 
@@ -495,9 +496,6 @@ impl ListenerRegistration for HiggsListenerRegistration {
 }
 
 impl Node for HiggsNode {
-    type Error = HiggsError;
-    type Subscription = HiggsSubscription;
-
     fn node_info(&self) -> Option<NodeInfo> {
         None
     }
@@ -525,49 +523,54 @@ impl Node for HiggsNode {
 
     fn add_connection_status_listener(
         &self,
-        _listener: impl ConnectionStatusListener + 'static,
-    ) -> impl ListenerRegistration + 'static {
-        HiggsListenerRegistration
+        _listener: Box<dyn ConnectionStatusListener>,
+    ) -> Box<dyn ListenerRegistration> {
+        Box::new(HiggsListenerRegistration)
     }
 
     /// Connects to the configured gateway and verifies its peer identity.
-    async fn start(&self) -> Result<()> {
-        let mut stopping = self.lifecycle.lock().await;
-        Self::finish_stop(&mut stopping).await?;
-        if self.is_running() {
-            return Err(HiggsError::AlreadyRunning);
-        }
+    fn start(&self) -> BoxFuture<'_, NodeResult<()>> {
+        Box::pin(async move {
+            let mut stopping = self.lifecycle.lock().await;
+            Self::finish_stop(&mut stopping).await?;
+            if self.is_running() {
+                return Err(HiggsError::AlreadyRunning.into());
+            }
 
-        let transport = Arc::new(Transport::new(
-            self.base.clone(),
-            self.device.clone(),
-            self.user_id,
-            self.peer_id,
-        )?);
-        let info = self.fetch_info(&transport).await?;
-        let (subscriptions, worker) =
-            Subscriptions::start(transport.clone(), self.subscription_grace);
-        let mut state = self.state.write().unwrap();
-        state.info = Some(info);
-        state.session = Some(Session {
-            transport,
-            subscriptions,
-            worker,
-        });
-        Ok(())
+            let transport = Arc::new(Transport::new(
+                self.base.clone(),
+                self.device.clone(),
+                self.user_id,
+                self.peer_id,
+            )?);
+            let info = self.fetch_info(&transport).await?;
+            let (subscriptions, worker) =
+                Subscriptions::start(transport.clone(), self.subscription_grace);
+            let mut state = self.state.write().unwrap();
+            state.info = Some(info);
+            state.session = Some(Session {
+                transport,
+                subscriptions,
+                worker,
+            });
+            Ok(())
+        })
     }
 
     /// Ends subscriptions, releases the gateway stream and stops accepting requests.
     ///
     /// Stopping an already stopped node is a no-op and returns `Ok(())`.
-    async fn stop(&self) -> Result<()> {
-        let mut stopping = self.lifecycle.lock().await;
-        let session = self.state.write().unwrap().session.take();
-        if let Some(session) = session {
-            session.subscriptions.stop();
-            *stopping = Some(session.worker);
-        }
-        Self::finish_stop(&mut stopping).await
+    fn stop(&self) -> BoxFuture<'_, NodeResult<()>> {
+        Box::pin(async move {
+            let mut stopping = self.lifecycle.lock().await;
+            let session = self.state.write().unwrap().session.take();
+            if let Some(session) = session {
+                session.subscriptions.stop();
+                *stopping = Some(session.worker);
+            }
+            Self::finish_stop(&mut stopping).await?;
+            Ok(())
+        })
     }
 
     /// Whether the node is ready for requests.
@@ -575,149 +578,187 @@ impl Node for HiggsNode {
         self.state.read().unwrap().session.is_some()
     }
 
-    async fn bootstrap(&self, _nodes: &[NodeInfo]) -> Result<()> {
-        Ok(())
+    fn bootstrap<'a>(&'a self, _nodes: &'a [NodeInfo]) -> BoxFuture<'a, NodeResult<()>> {
+        Box::pin(async { Ok(()) })
     }
 
     /// Finds an embedded DHT node.
-    async fn find_node(&self, id: &Id, option: Option<LookupOption>) -> Result<Option<NodeInfo>> {
-        let query = self.lookup_query(option, -1)?;
-        let node: Option<NodeInfo> = self
-            .get(&format!("nodes/{}", id.to_base58()), &query)
-            .await?;
-        if let Some(node) = &node
-            && node.id() != id
-        {
-            return Err(HiggsError::Protocol("node ID mismatch"));
-        }
-        Ok(node)
+    fn find_node<'a>(
+        &'a self,
+        id: &'a Id,
+        option: Option<LookupOption>,
+    ) -> BoxFuture<'a, NodeResult<Option<NodeInfo>>> {
+        Box::pin(async move {
+            let query = self.lookup_query(option, -1)?;
+            let node: Option<NodeInfo> = self
+                .get(&format!("nodes/{}", id.to_base58()), &query)
+                .await?;
+            if let Some(node) = &node
+                && node.id() != id
+            {
+                return Err(HiggsError::Protocol("node ID mismatch").into());
+            }
+            Ok(node)
+        })
     }
 
     /// Finds a value through the gateway. Use `-1` for any sequence number.
-    async fn find_value(
-        &self,
-        id: &Id,
+    fn find_value<'a>(
+        &'a self,
+        id: &'a Id,
         expected_seq: i32,
         option: Option<LookupOption>,
-    ) -> Result<Option<Value>> {
-        let query = self.lookup_query(option, expected_seq)?;
-        let value: Option<WireValue> = self
-            .get(&format!("values/{}", id.to_base58()), &query)
-            .await?;
-        verify_value_id(value, id)
+    ) -> BoxFuture<'a, NodeResult<Option<Value>>> {
+        Box::pin(async move {
+            let query = self.lookup_query(option, expected_seq)?;
+            let value: Option<WireValue> = self
+                .get(&format!("values/{}", id.to_base58()), &query)
+                .await?;
+            Ok(verify_value_id(value, id)?)
+        })
     }
 
     /// Finds the requested positive number of peers through the gateway. Use `-1`
     /// for any sequence number.
-    async fn find_peer(
-        &self,
-        id: &Id,
+    fn find_peer<'a>(
+        &'a self,
+        id: &'a Id,
         expected_seq: i32,
         expected_count: usize,
         option: Option<LookupOption>,
-    ) -> Result<Vec<PeerInfo>> {
-        if expected_count == 0 || expected_count > i32::MAX as usize {
-            return Err(HiggsError::InvalidInput(
-                "peer count must be in 1..=i32::MAX",
-            ));
-        }
-        let mut query = self.lookup_query(option, expected_seq)?;
-        query.push(("count", expected_count.to_string()));
-        let peers: Option<Vec<WirePeer>> = self
-            .get(&format!("peers/{}", id.to_base58()), &query)
-            .await?;
-        verify_peer_ids(peers, id)
+    ) -> BoxFuture<'a, NodeResult<Vec<PeerInfo>>> {
+        Box::pin(async move {
+            if expected_count == 0 || expected_count > i32::MAX as usize {
+                return Err(HiggsError::InvalidInput("peer count must be in 1..=i32::MAX").into());
+            }
+            let mut query = self.lookup_query(option, expected_seq)?;
+            query.push(("count", expected_count.to_string()));
+            let peers: Option<Vec<WirePeer>> = self
+                .get(&format!("peers/{}", id.to_base58()), &query)
+                .await?;
+            Ok(verify_peer_ids(peers, id)?)
+        })
     }
 
     /// Stores a value in the DHT through this gateway.
-    async fn store_value(&self, value: &Value, expected_seq: i32, persistent: bool) -> Result<()> {
-        if !value.is_valid() {
-            return Err(HiggsError::InvalidInput("invalid DHT value"));
-        }
-        self.write_record(
-            "values",
-            "value",
-            value_json(value)?,
-            expected_seq,
-            persistent,
-        )
-        .await
+    fn store_value<'a>(
+        &'a self,
+        value: &'a Value,
+        expected_seq: i32,
+        persistent: bool,
+    ) -> BoxFuture<'a, NodeResult<()>> {
+        Box::pin(async move {
+            if !value.is_valid() {
+                return Err(HiggsError::InvalidInput("invalid DHT value").into());
+            }
+            self.write_record(
+                "values",
+                "value",
+                value_json(value)?,
+                expected_seq,
+                persistent,
+            )
+            .await?;
+            Ok(())
+        })
     }
 
     /// Announces a peer in the DHT through this gateway.
-    async fn announce_peer(
-        &self,
-        peer: &PeerInfo,
+    fn announce_peer<'a>(
+        &'a self,
+        peer: &'a PeerInfo,
         expected_seq: i32,
         persistent: bool,
-    ) -> Result<()> {
-        if !peer.is_valid() {
-            return Err(HiggsError::InvalidInput("invalid DHT peer"));
-        }
-        self.write_record("peers", "peer", peer_json(peer)?, expected_seq, persistent)
-            .await
+    ) -> BoxFuture<'a, NodeResult<()>> {
+        Box::pin(async move {
+            if !peer.is_valid() {
+                return Err(HiggsError::InvalidInput("invalid DHT peer").into());
+            }
+            self.write_record("peers", "peer", peer_json(peer)?, expected_seq, persistent)
+                .await?;
+            Ok(())
+        })
     }
 
-    async fn subscribe_value(
-        &self,
-        id: &Id,
+    fn subscribe_value<'a>(
+        &'a self,
+        id: &'a Id,
         known_seq: i32,
-        listener: impl SubscriptionListener<Value> + 'static,
-    ) -> Result<HiggsSubscription> {
-        check_sequence(known_seq)?;
-        self.subscriptions()?.value(*id, known_seq, listener).await
+        listener: Box<dyn SubscriptionListener<Value>>,
+    ) -> BoxFuture<'a, NodeResult<Box<dyn Subscription>>> {
+        Box::pin(async move {
+            check_sequence(known_seq)?;
+            let subscription = self.subscriptions()?.value(*id, known_seq, listener).await?;
+            Ok(Box::new(subscription) as Box<dyn Subscription>)
+        })
     }
 
-    async fn subscribe_peer(
-        &self,
-        id: &Id,
-        listener: impl SubscriptionListener<PeerInfo> + 'static,
-    ) -> Result<HiggsSubscription> {
-        self.subscriptions()?.peer(*id, listener).await
+    fn subscribe_peer<'a>(
+        &'a self,
+        id: &'a Id,
+        listener: Box<dyn SubscriptionListener<PeerInfo>>,
+    ) -> BoxFuture<'a, NodeResult<Box<dyn Subscription>>> {
+        Box::pin(async move {
+            let subscription = self.subscriptions()?.peer(*id, listener).await?;
+            Ok(Box::new(subscription) as Box<dyn Subscription>)
+        })
     }
 
     /// Reads an account's persistent value.
-    async fn get_value(&self, id: &Id) -> Result<Option<Value>> {
-        let value: Option<WireValue> = self
-            .get(&format!("user/values/{}", id.to_base58()), &[])
-            .await?;
-        verify_value_id(value, id)
+    fn get_value<'a>(&'a self, id: &'a Id) -> BoxFuture<'a, NodeResult<Option<Value>>> {
+        Box::pin(async move {
+            let value: Option<WireValue> = self
+                .get(&format!("user/values/{}", id.to_base58()), &[])
+                .await?;
+            Ok(verify_value_id(value, id)?)
+        })
     }
 
     /// Removes an account's persistent value. Returns whether it was present.
-    async fn remove_value(&self, id: &Id) -> Result<bool> {
-        self.delete(&format!("user/values/{}", id.to_base58()))
-            .await
+    fn remove_value<'a>(&'a self, id: &'a Id) -> BoxFuture<'a, NodeResult<bool>> {
+        Box::pin(async move { Ok(self.delete(&format!("user/values/{}", id.to_base58())).await?) })
     }
 
     /// Reads the account's persistent peers under an identity.
-    async fn get_peers(&self, id: &Id) -> Result<Vec<PeerInfo>> {
-        let peers: Option<Vec<WirePeer>> = self
-            .get(&format!("user/peers/{}", id.to_base58()), &[])
-            .await?;
-        verify_peer_ids(peers, id)
+    fn get_peers<'a>(&'a self, id: &'a Id) -> BoxFuture<'a, NodeResult<Vec<PeerInfo>>> {
+        Box::pin(async move {
+            let peers: Option<Vec<WirePeer>> = self
+                .get(&format!("user/peers/{}", id.to_base58()), &[])
+                .await?;
+            Ok(verify_peer_ids(peers, id)?)
+        })
     }
 
     /// Reads one of the account's persistent peers.
-    async fn get_peer(&self, id: &Id, fingerprint: u64) -> Result<Option<PeerInfo>> {
-        let peer: Option<WirePeer> = self.get(&user_peer_path(id, fingerprint), &[]).await?;
-        match peer {
-            Some(WirePeer(peer)) if peer.id() == id && peer.fingerprint() == fingerprint => {
-                Ok(Some(peer))
+    fn get_peer<'a>(
+        &'a self,
+        id: &'a Id,
+        fingerprint: u64,
+    ) -> BoxFuture<'a, NodeResult<Option<PeerInfo>>> {
+        Box::pin(async move {
+            let peer: Option<WirePeer> = self.get(&user_peer_path(id, fingerprint), &[]).await?;
+            match peer {
+                Some(WirePeer(peer)) if peer.id() == id && peer.fingerprint() == fingerprint => {
+                    Ok(Some(peer))
+                }
+                Some(_) => Err(HiggsError::Protocol("peer identity mismatch").into()),
+                None => Ok(None),
             }
-            Some(_) => Err(HiggsError::Protocol("peer identity mismatch")),
-            None => Ok(None),
-        }
+        })
     }
 
     /// Removes all persistent peers under an identity. Returns whether any were present.
-    async fn remove_peers(&self, id: &Id) -> Result<bool> {
-        self.delete(&format!("user/peers/{}", id.to_base58())).await
+    fn remove_peers<'a>(&'a self, id: &'a Id) -> BoxFuture<'a, NodeResult<bool>> {
+        Box::pin(async move { Ok(self.delete(&format!("user/peers/{}", id.to_base58())).await?) })
     }
 
     /// Removes one persistent peer. Returns whether it was present.
-    async fn remove_peer(&self, id: &Id, fingerprint: u64) -> Result<bool> {
-        self.delete(&user_peer_path(id, fingerprint)).await
+    fn remove_peer<'a>(
+        &'a self,
+        id: &'a Id,
+        fingerprint: u64,
+    ) -> BoxFuture<'a, NodeResult<bool>> {
+        Box::pin(async move { Ok(self.delete(&user_peer_path(id, fingerprint)).await?) })
     }
 }
 
