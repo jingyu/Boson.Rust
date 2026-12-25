@@ -44,7 +44,7 @@ random). `boson-api` re-exports them at their earlier paths.
 
 ## 3. Compiling the project
 
-The project requires Rust 1.88 or newer; `rust-toolchain.toml` pins 1.88.0.
+The project requires Rust 1.92 or newer; `rust-toolchain.toml` pins 1.92.0.
 
 ```bash
 cargo build

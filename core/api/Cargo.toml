@@ -2,8 +2,7 @@
 name = "boson-api"
 description = "Boson core API: Id, Value, PeerInfo, NodeInfo, the Node trait, CWT"
 version.workspace = true
-# Migrated from the single rboson crate (edition 2021); moving to the workspace edition is a separate step.
-edition = "2021"
+edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true

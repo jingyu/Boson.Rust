@@ -28,11 +28,15 @@ use tokio::{
 };
 
 // Keep the loopback mock server out of any proxy configured in the environment.
+#[allow(unsafe_code)]
 fn bypass_proxy() {
     static INIT: std::sync::Once = std::sync::Once::new();
     INIT.call_once(|| {
-        std::env::set_var("NO_PROXY", "localhost,127.0.0.1,::1");
-        std::env::set_var("no_proxy", "localhost,127.0.0.1,::1");
+        // SAFETY: Runs once in unit tests to prevent ambient HTTP proxies from intercepting loopback mocks.
+        unsafe {
+            std::env::set_var("NO_PROXY", "localhost,127.0.0.1,::1");
+            std::env::set_var("no_proxy", "localhost,127.0.0.1,::1");
+        }
     });
 }
 

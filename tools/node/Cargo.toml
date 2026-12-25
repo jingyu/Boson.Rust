@@ -2,8 +2,7 @@
 name = "boson-node"
 description = "Boson regular node daemon"
 version.workspace = true
-# Migrated from the single rboson crate (edition 2021); moving to the workspace edition is a separate step.
-edition = "2021"
+edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true

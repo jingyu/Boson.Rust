@@ -150,7 +150,7 @@ impl VerificationMethod {
     #[allow(unused)]
     pub(crate) fn update_reference(&mut self, entity: Entity) -> Result<()> {
         match self {
-            VerificationMethod::Reference(ref mut r) => r.update_reference(entity),
+            VerificationMethod::Reference(r) => r.update_reference(entity),
             VerificationMethod::Entity(_) => {
                 Err(ArgumentError::new("Cannot update Entity with Reference"))
             }

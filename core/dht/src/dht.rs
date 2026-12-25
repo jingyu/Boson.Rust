@@ -1334,7 +1334,7 @@ impl DHT {
     fn find_closest_nodes(
         &self,
         nodes: Vec<NodeInfo>,
-    ) -> FuturesUnordered<impl Future<Output = Result<Vec<NodeInfo>>>> {
+    ) -> FuturesUnordered<impl Future<Output = Result<Vec<NodeInfo>>> + use<>> {
         let unordered = FuturesUnordered::new();
 
         let network = self.network();
