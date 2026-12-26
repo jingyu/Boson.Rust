@@ -31,8 +31,6 @@ use rumqttc::{
 };
 use serde_cbor::Value;
 use boson_api::{
-    Result,
-    errors::{ArgumentError, StateError},
     CryptoContext,
     CryptoIdentity,
     Id,
@@ -40,13 +38,11 @@ use boson_api::{
 };
 
 use crate::{
-    errors::{
-        AuthenticationError,
-        EncodingError,
-    },
     ContactHandler,
+    Error,
     MessageType,
     MessageOriginated,
+    Result,
 };
 use crate::internal::{
     PhotonChannel,
@@ -142,7 +138,7 @@ impl ClientEngine {
         let contact = self
             .get_contact(id)
             .await
-            .ok_or_else(|| StateError::new(format!("No contact found for {id}")))?;
+            .ok_or_else(|| Error::invalid_state(format!("No contact found for {id}")))?;
         let conversation = Rc::new(RefCell::new(
             PhotonConversation::new(contact)
         ));
@@ -182,12 +178,12 @@ pub(super) fn seal_for(
         Some(peer) => user_identity
             .encrypt(peer, &body)
             .map_err(|error| {
-                AuthenticationError::new(format!("Encrypting {what} failed: {error}"))
+                Error::authentication(format!("Encrypting {what} failed: {error}"))
             })?,
         None => body,
     };
     let created_at = i64::try_from(timestamp)
-        .map_err(|_| EncodingError::new("Message timestamp is negative"))?;
+        .map_err(|_| Error::encoding("Message timestamp is negative"))?;
     let message = PhotonMessage::bytes(
         PhotonMessage::message_id(device_id, timestamp)?,
         *recipient,
@@ -200,7 +196,7 @@ pub(super) fn seal_for(
         .borrow_mut()
         .encrypt(&encoded)
         .map_err(|error| {
-            AuthenticationError::new(format!("Encrypting {what} failed: {error}"))
+            Error::authentication(format!("Encrypting {what} failed: {error}"))
         })?;
     Ok((message, payload))
 }
@@ -212,7 +208,7 @@ pub(super) fn seal_for(
 pub(crate) async fn publish_outbox(client: &AsyncClient, payload: Vec<u8>, what: &str) -> Result<()> {
     let payload_len = payload.len();
     let remaining = payload_len.checked_add(2 + Topic::DeviceOutbox.as_str().len() + 2)
-        .ok_or_else(|| ArgumentError::new("MQTT packet size is out of range"))?;
+        .ok_or_else(|| Error::invalid_input("MQTT packet size is out of range"))?;
     let mut value = remaining;
     let mut header = 1;
     loop {
@@ -223,7 +219,7 @@ pub(crate) async fn publish_outbox(client: &AsyncClient, payload: Vec<u8>, what:
         value /= 128;
     }
     if remaining > MAX_MESSAGE_SIZE.saturating_sub(header) {
-        return Err(ArgumentError::new("Message exceeds the MQTT packet size limit"));
+        return Err(Error::invalid_input("Message exceeds the MQTT packet size limit"));
     }
 
     client.publish(
@@ -233,7 +229,7 @@ pub(crate) async fn publish_outbox(client: &AsyncClient, payload: Vec<u8>, what:
         payload
     )
     .await
-    .map_err(|error| StateError::new(format!("Publishing {what} failed: {error}")).into())
+    .map_err(|error| Error::invalid_state(format!("Publishing {what} failed: {error}")))
 }
 
 impl ClientEngine {
@@ -266,23 +262,22 @@ impl ClientEngine {
                         self.user_identity
                             .encrypt(message.recipient(), &payload)
                             .map_err(|error| {
-                                EncodingError::new(format!(
+                                Error::encoding(format!(
                                     "Encrypting message payload failed: {error}"
                                 ))
                             })?
                     }
                 }
                 MessageType::State => {
-                    return Err(StateError::new(
+                    return Err(Error::invalid_state(
                         "INTERNAL ERROR: messaging client is not supposed to send state messages",
-                    )
-                    .into());
+                    ));
                 }
                 MessageType::Handshake => self
                     .user_identity
                     .encrypt(message.recipient(), &payload)
                     .map_err(|error| {
-                        EncodingError::new(format!(
+                        Error::encoding(format!(
                             "Encrypting message payload failed: {error}"
                         ))
                     })?,
@@ -296,7 +291,7 @@ impl ClientEngine {
             .borrow_mut()
             .encrypt(&encoded)
             .map_err(|error| {
-                AuthenticationError::new(format!("Encrypting message failed: {error}"))
+                Error::authentication(format!("Encrypting message failed: {error}"))
             })?;
 
         let mqtt_ref = self
@@ -304,7 +299,7 @@ impl ClientEngine {
             .borrow();
         let mqtt = mqtt_ref
             .as_ref()
-            .ok_or_else(|| StateError::new("Messaging client is not running"))?;
+            .ok_or_else(|| Error::invalid_state("Messaging client is not running"))?;
         publish_outbox(mqtt, envelope, "message").await
     }
 

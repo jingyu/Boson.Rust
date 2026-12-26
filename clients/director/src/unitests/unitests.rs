@@ -18,8 +18,8 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-use crate::{base64url, sign_nonce, Client, Options, ProfileUpdate, UserRegistration};
-use boson_api::{errors::ArgumentError, signature::KeyPair, Id};
+use crate::{base64url, sign_nonce, Client, Error, Options, ProfileUpdate, UserRegistration};
+use boson_api::{signature::KeyPair, Id};
 
 #[test]
 fn builder_rejects_incomplete_device_identity() {
@@ -33,7 +33,7 @@ fn builder_rejects_incomplete_device_identity() {
         Ok(_) => panic!("device-only configuration must fail"),
         Err(error) => error,
     };
-    assert!(error.downcast_ref::<ArgumentError>().is_some());
+    assert!(matches!(error, Error::InvalidInput(_)));
 }
 
 #[test]

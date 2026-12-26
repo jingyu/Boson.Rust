@@ -27,7 +27,6 @@ use std::{
 use boson_api::{
     Id,
     signature,
-    errors::Result,
 };
 use crate::{
     channel::{Channel, Permission, Role},
@@ -38,6 +37,7 @@ use crate::{
     Message,
     MessageBuilder,
     Conversation,
+    Result,
 };
 
 /// Default maximum number of messages returned by a range query.

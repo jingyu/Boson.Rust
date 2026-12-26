@@ -34,8 +34,9 @@ use std::{
 use crate::{
     routing::{KBucket, KBucketEntry, Prefix},
     rpc::TargetInfo,
+    Result,
 };
-use boson_api::{EasyHandler, Id, Result};
+use boson_api::{EasyHandler, Id};
 
 #[derive(Serialize, Deserialize)]
 struct SerdeRoutingTable {

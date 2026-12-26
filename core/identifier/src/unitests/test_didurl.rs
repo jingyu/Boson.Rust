@@ -20,7 +20,7 @@
 
 use boson_api::Id;
 
-use crate::{DIDUrl, DID_METHOD, DID_SCHEME};
+use crate::{DIDUrl, Error, DID_METHOD, DID_SCHEME};
 
 #[cfg(test)]
 mod tests {
@@ -63,5 +63,21 @@ mod tests {
 
         let url2 = rc.unwrap();
         assert_eq!(url, url2);
+    }
+
+    #[test]
+    fn test_invalid_didurl_returns_typed_error() {
+        assert!(matches!(
+            DIDUrl::parse("http://example.com"),
+            Err(Error::InvalidDidUrl(_))
+        ));
+        assert!(matches!(
+            DIDUrl::parse("did:other:123"),
+            Err(Error::InvalidDidUrl(_))
+        ));
+        assert!(matches!(
+            DIDUrl::parse("did:boson:not-a-valid-id"),
+            Err(Error::InvalidDidUrl(_))
+        ));
     }
 }

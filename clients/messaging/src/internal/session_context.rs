@@ -28,14 +28,14 @@ use std::{
 
 use boson_api::{
     CryptoContext,
-    errors::{ArgumentError, StateError},
     CryptoIdentity,
     Id,
     Identity,
-    Result,
 };
 use crate::{
     contact::ContactType,
+    Error,
+    Result,
 };
 use super::PhotonContact;
 
@@ -57,22 +57,22 @@ impl SessionContextFactory {
 
     pub(crate) fn create(&self, contact: &PhotonContact) -> Result<SessionContext> {
         let encrypted = contact.session_key().ok_or_else(|| {
-            StateError::new("Contact session key is missing")
+            Error::invalid_state("Contact session key is missing")
         })?;
         if contact.contact_type == ContactType::Auto as i32 {
-            return Err(StateError::new("Auto contact has no session").into());
+            return Err(Error::invalid_state("Auto contact has no session"));
         }
 
         let session_key = {
             let self_context = self.self_context.borrow();
             self_context.reset_nonce();
             self_context.decrypt(encrypted)
-                .map_err(|error| StateError::new(
+                .map_err(|error| Error::invalid_state(
                     format!("Failed to decrypt contact session key: {error}")
                 ))?
         };
         let session_identity = Arc::new(CryptoIdentity::try_from(session_key.as_slice())
-            .map_err(|error| StateError::new(
+            .map_err(|error| Error::invalid_state(
                 format!("Invalid contact session key: {error}")
             ))?);
 
@@ -172,7 +172,7 @@ impl SessionContext {
         }
 
         match &mut self.kind {
-            ContextKind::User => Err(ArgumentError::new(
+            ContextKind::User => Err(Error::invalid_input(
                 "Invalid sender: the sender should be the contact",
             )),
             ContextKind::Channel(contexts) => match contexts.entry(*sender) {
@@ -191,31 +191,41 @@ impl Identity for SessionContext {
         self.session_identity.id()
     }
 
-    fn sign(&self, data: &[u8]) -> Result<Vec<u8>> {
+    fn sign(&self, data: &[u8]) -> boson_api::ApiResult<Vec<u8>> {
         self.session_identity.sign(data)
     }
 
-    fn sign_into(&self, data: &[u8], sig: &mut [u8]) -> Result<usize> {
+    fn sign_into(&self, data: &[u8], sig: &mut [u8]) -> boson_api::ApiResult<usize> {
         self.session_identity.sign_into(data, sig)
     }
 
-    fn verify(&self, data: &[u8], sig: &[u8]) -> Result<bool> {
+    fn verify(&self, data: &[u8], sig: &[u8]) -> boson_api::ApiResult<bool> {
         self.session_identity.verify(data, sig)
     }
 
-    fn encrypt(&self, rec: &Id, plain: &[u8]) -> Result<Vec<u8>> {
+    fn encrypt(&self, rec: &Id, plain: &[u8]) -> boson_api::ApiResult<Vec<u8>> {
         self.session_identity.encrypt(rec, plain)
     }
 
-    fn decrypt(&self, sender: &Id, cipher: &[u8]) -> Result<Vec<u8>> {
+    fn decrypt(&self, sender: &Id, cipher: &[u8]) -> boson_api::ApiResult<Vec<u8>> {
         self.session_identity.decrypt(sender, cipher)
     }
 
-    fn encrypt_into(&self, recipient: &Id, plain: &[u8], cipher: &mut [u8]) -> Result<usize> {
+    fn encrypt_into(
+        &self,
+        recipient: &Id,
+        plain: &[u8],
+        cipher: &mut [u8],
+    ) -> boson_api::ApiResult<usize> {
         self.session_identity.encrypt_into(recipient, plain, cipher)
     }
 
-    fn decrypt_into(&self, sender: &Id, cipher: &[u8], plain: &mut [u8]) -> Result<usize> {
+    fn decrypt_into(
+        &self,
+        sender: &Id,
+        cipher: &[u8],
+        plain: &mut [u8],
+    ) -> boson_api::ApiResult<usize> {
         self.session_identity.decrypt_into(sender, cipher, plain)
     }
 
@@ -224,7 +234,7 @@ impl Identity for SessionContext {
         rec: &Id,
         nonce: &[u8],
         plain: &[u8],
-    ) -> Result<Vec<u8>> {
+    ) -> boson_api::ApiResult<Vec<u8>> {
         self.session_identity.encrypt_with_nonce(rec, nonce, plain)
     }
 
@@ -233,7 +243,7 @@ impl Identity for SessionContext {
         sender: &Id,
         nonce: &[u8],
         cipher: &[u8],
-    ) -> Result<Vec<u8>> {
+    ) -> boson_api::ApiResult<Vec<u8>> {
         self.session_identity.decrypt_with_nonce(sender, nonce, cipher)
     }
 
@@ -243,8 +253,9 @@ impl Identity for SessionContext {
         nonce: &[u8],
         plain: &[u8],
         cipher: &mut [u8],
-    ) -> Result<usize> {
-        self.session_identity.encrypt_with_nonce_into(recipient, nonce, plain, cipher)
+    ) -> boson_api::ApiResult<usize> {
+        self.session_identity
+            .encrypt_with_nonce_into(recipient, nonce, plain, cipher)
     }
 
     fn decrypt_with_nonce_into(
@@ -253,11 +264,12 @@ impl Identity for SessionContext {
         nonce: &[u8],
         cipher: &[u8],
         plain: &mut [u8],
-    ) -> Result<usize> {
-        self.session_identity.decrypt_with_nonce_into(sender, nonce, cipher, plain)
+    ) -> boson_api::ApiResult<usize> {
+        self.session_identity
+            .decrypt_with_nonce_into(sender, nonce, cipher, plain)
     }
 
-    fn create_crypto_context(&self, id: &Id) -> Result<CryptoContext> {
+    fn create_crypto_context(&self, id: &Id) -> boson_api::ApiResult<CryptoContext> {
         self.session_identity.create_crypto_context(id)
     }
 }

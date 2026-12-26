@@ -21,10 +21,9 @@
 use boson_api::{
     utils,
     Id,
-    errors::{Result},
 };
 use serde::{Deserialize, Serialize};
-use crate::errors::EncodingError;
+use crate::{Error, Result};
 
 /// Friend-request handshake payload.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,7 +79,7 @@ impl Handshake {
 
     pub(crate) fn parse(payload: &[u8]) -> Result<Self> {
         serde_cbor::from_slice(payload).map_err(|e|
-            EncodingError::new(&format!("Deserialize handshake error: {e}")).into()
+            Error::encoding(format!("Deserialize handshake error: {e}"))
         )
     }
 }

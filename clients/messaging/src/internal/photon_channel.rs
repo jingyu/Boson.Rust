@@ -30,14 +30,14 @@ use boson_api::{
     utils,
     Id,
     Identity,
-    Result,
-    errors::StateError,
 };
 use crate::{
     channel::{Channel, Permission},
     contact::ContactType,
     internal::OpaqueContact,
     ChannelMember,
+    Error,
+    Result,
 };
 use crate::{
     ContactHandler,
@@ -147,7 +147,7 @@ impl PhotonChannel {
         }
 
         if !members_map.contains_key(&self.owner) {
-            return Err(StateError::new("Owner is not present in the members list"));
+            return Err(Error::invalid_state("Owner is not present in the members list"));
         }
 
         self.members = members_map;

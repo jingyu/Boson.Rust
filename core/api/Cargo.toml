@@ -17,7 +17,6 @@ categories.workspace = true
 boson-crypto.workspace = true
 base64.workspace = true
 bs58.workspace = true
-diesel.workspace = true
 futures.workspace = true
 get_if_addrs.workspace = true
 hex.workspace = true

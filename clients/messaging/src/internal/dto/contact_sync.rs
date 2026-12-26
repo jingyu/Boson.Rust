@@ -21,11 +21,7 @@
 use serde::{Serialize, Deserialize};
 use serde_repr::{Serialize_repr, Deserialize_repr};
 
-use boson_api::{
-    errors::ArgumentError,
-    Error,
-    Result,
-};
+use crate::{Error, Result};
 use super::{
     ContactMutation,
     OpaqueContact,
@@ -48,7 +44,7 @@ impl TryFrom<i32> for SyncType {
             0 => Ok(Self::UpToDate),
             1 => Ok(Self::Delta),
             2 => Ok(Self::Snapshot),
-            _ => Err(ArgumentError::new(format!(
+            _ => Err(Error::invalid_input(format!(
                 "Invalid contact sync: {value}"
             ))),
         }
@@ -77,24 +73,24 @@ impl ContactSync {
         contacts: Vec<OpaqueContact>,
     ) -> Result<Self> {
         if !mutations.is_empty() && !contacts.is_empty() {
-            return Err(ArgumentError::new(
+            return Err(Error::invalid_input(
                 "Mutations and contacts can not be both present",
             ));
         }
 
         match kind {
             SyncType::UpToDate if !mutations.is_empty() || !contacts.is_empty() => {
-                return Err(ArgumentError::new(
+                return Err(Error::invalid_input(
                     "Up-to-date sync does not require mutations or contacts",
                 ));
             }
             SyncType::Delta if mutations.is_empty() || !contacts.is_empty() => {
-                return Err(ArgumentError::new(
+                return Err(Error::invalid_input(
                     "Delta sync requires mutations and no contacts",
                 ));
             }
             SyncType::Snapshot if !mutations.is_empty() => {
-                return Err(ArgumentError::new(
+                return Err(Error::invalid_input(
                     "Snapshot sync does not require mutations",
                 ));
             }

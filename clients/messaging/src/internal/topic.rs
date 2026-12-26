@@ -23,11 +23,7 @@ use std::{
     str::FromStr
 };
 
-use boson_api::{
-    Error,
-    Result,
-    errors::ArgumentError,
-};
+use crate::{Error, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Topic {
@@ -63,7 +59,7 @@ impl FromStr for Topic {
             "u/o" => Ok(Self::UserOutbox),
             "d/i" => Ok(Self::DeviceInbox),
             "d/o" => Ok(Self::DeviceOutbox),
-            _ => Err(ArgumentError::new(format!("Invalid topic {}", value)))
+            _ => Err(Error::invalid_input(format!("Invalid topic {}", value)))
         }
     }
 }

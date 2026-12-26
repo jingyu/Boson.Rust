@@ -24,23 +24,18 @@ mod event;
 mod runtime;
 mod promise;
 
-use std::{
-    result::Result as StdResult,
-    sync::Arc,
-};
+use std::sync::Arc;
 use log::{debug, error};
 use tokio::{
     sync::{mpsc, oneshot},
     task,
 };
 
-use boson_api::errors::{
-    Result,
-    StateError,
-};
 use crate::{
     options::Options,
     client_listeners::ClientListeners,
+    Error,
+    Result,
 };
 
 pub(crate) use client::VerticleClient;
@@ -55,7 +50,7 @@ pub(crate) struct VerticleOptions {
 
 pub(crate) async fn deploy(options: VerticleOptions) -> Result<VerticleClient> {
     let (event_tx, event_rx) = mpsc::unbounded_channel::<Event>();
-    let (startup_tx, startup_rx) = oneshot::channel::<StdResult<(), String>>();
+    let (startup_tx, startup_rx) = oneshot::channel::<Result<()>>();
 
     let handle = std::thread::Builder::new()
         .name("messaging-verticle".into())
@@ -67,9 +62,9 @@ pub(crate) async fn deploy(options: VerticleOptions) -> Result<VerticleClient> {
             {
                 Ok(rt) => rt,
                 Err(error) => {
-                    let _ = startup_tx.send(Err(format!(
+                    let _ = startup_tx.send(Err(Error::invalid_state(format!(
                         "Building messaging verticle runtime failed: {error}"
-                    )));
+                    ))));
                     return;
                 }
             };
@@ -79,7 +74,7 @@ pub(crate) async fn deploy(options: VerticleOptions) -> Result<VerticleClient> {
                 let mut verticle = match Verticle::new(options, event_rx) {
                     Ok(verticle) => verticle,
                     Err(error) => {
-                        let _ = startup_tx.send(Err(error.to_string()));
+                        let _ = startup_tx.send(Err(error));
                         return;
                     }
                 };
@@ -89,7 +84,7 @@ pub(crate) async fn deploy(options: VerticleOptions) -> Result<VerticleClient> {
         })
         .map_err(|error| {
             error!("Spawning messaging verticle thread failed: {error}");
-            StateError::new(format!(
+            Error::invalid_state(format!(
                 "Spawning messaging verticle thread failed: {error}"
             ))
         })?;
@@ -99,15 +94,15 @@ pub(crate) async fn deploy(options: VerticleOptions) -> Result<VerticleClient> {
             debug!("Messaging verticle deployed successfully");
             Ok(VerticleClient::new(event_tx, handle))
         }
-        Ok(Err(msg)) => {
-            error!("Messaging verticle failed to deploy: {msg}");
+        Ok(Err(error)) => {
+            error!("Messaging verticle failed to deploy: {error}");
             let _ = task::spawn_blocking(move || handle.join()).await;
-            Err(StateError::new(msg))
+            Err(error)
         }
         Err(_) => {
             error!("Messaging verticle startup channel closed unexpectedly");
             let _ = task::spawn_blocking(move || handle.join()).await;
-            Err(StateError::new("Messaging verticle startup channel closed"))
+            Err(Error::invalid_state("Messaging verticle startup channel closed"))
         }
     }
 }

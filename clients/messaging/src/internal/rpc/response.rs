@@ -23,8 +23,8 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_cbor::Value as CborValue;
 
-use boson_api::{Error, Id, Result};
-use crate::errors::EncodingError;
+use boson_api::Id;
+use crate::{Error, Result};
 use crate::internal::{
     ChannelInfo,
     ContactSync,
@@ -71,12 +71,12 @@ impl Value {
 
     fn decode<T: DeserializeOwned>(value: CborValue) -> Result<T> {
         serde_cbor::value::from_value(value).map_err(|error|
-            EncodingError::new(format!("Malformed response parameters: {error}")).into()
+            Error::encoding(format!("Malformed response parameters: {error}"))
         )
     }
 
     fn from_result(method: Method, value: CborValue) -> Result<Self> {
-        let malformed = || EncodingError::new(format!("Malformed result for {method:?}"));
+        let malformed = || Error::encoding(format!("Malformed result for {method:?}"));
 
         match (method, value) {
             (Method::SessionList, value @ CborValue::Array(_)) => {
@@ -123,7 +123,7 @@ impl Value {
             (Method::ChannelInfo, value @ CborValue::Map(_)) => {
                 Ok(Self::ChannelInfo(Self::decode(value)?))
             }
-            _ => Err(malformed().into()),
+            _ => Err(malformed()),
         }
     }
 }
@@ -153,15 +153,15 @@ impl RpcResponse {
         match self.result {
             Some(result) => Ok(result),
             None => Value::empty(self.method)
-                .ok_or_else(|| EncodingError::new(format!("Missing result for {:?}", self.method)).into()),
+                .ok_or_else(|| Error::encoding(format!("Missing result for {:?}", self.method))),
         }
     }
 
     pub(crate) fn deserialize(payload: &[u8]) -> Result<Self> {
         serde_cbor::from_slice(payload).map_err(|e|
-            EncodingError::new(&format!(
+            Error::encoding(format!(
                 "deserializing rpc response error: {e}")
-            ).into()
+            )
         )
     }
 }
@@ -183,7 +183,7 @@ impl TryFrom<RawResponse> for RpcResponse {
 
     fn try_from(raw: RawResponse) -> StdResult<Self, Self::Error> {
         if raw.id < 0 {
-            return Err(EncodingError::new("Invalid RPC response id").into());
+            return Err(Error::encoding("Invalid RPC response id"));
         }
         let result = match raw.result {
             Some(v) => Some(Value::from_result(raw.method, v)?),

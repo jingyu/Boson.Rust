@@ -33,10 +33,10 @@ mod put_request;
 pub use {
     client::{Client, IonStore},
     errors::{
-        DecryptionError, ErrorKind, ForbiddenError, InvalidRequestError, IonStoreError,
+        DecryptionError, Error, ErrorKind, ForbiddenError, InvalidRequestError, IonStoreError,
         IonStoreException, IonStoreIOError, IonStoreServerError, MetabaseError,
         ObjectIntegrityError, ObjectNotFoundError, ObjectTooLargeError, PeerNotFoundError,
-        PeerRequestError, PeerResponseError, QuotaExceededError, RateLimitError,
+        PeerRequestError, PeerResponseError, QuotaExceededError, RateLimitError, Result,
         ServiceBusyError, TtlExceededError, UnauthorizedError, NO_ERROR_CODE, NO_HTTP_STATUS,
     },
     get_request::GetRequest,

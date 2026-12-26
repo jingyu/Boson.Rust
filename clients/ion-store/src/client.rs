@@ -39,15 +39,12 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use url::Url;
 
-use boson_api::{
-    errors::{ArgumentError, Error, NetworkError, Result, StateError},
-    Id,
-};
+use boson_api::Id;
 use boson_crypto::secret_stream;
 
 use crate::{
     auth::TokenSource,
-    errors::{ErrorKind, IonStoreError},
+    errors::{Error, ErrorKind, IonStoreError, Result},
     ion_object::{
         encryption_descriptor, parse_encryption_descriptor,
         CHUNK_SIZE, CHUNK_SIZE_FOR_ENCRYPTION, HEADER_BYTES, ION_CONTENT_ID, ION_ENCRYPTED,
@@ -98,14 +95,11 @@ impl IonStore {
 
         let mut builder = reqwest::Client::builder().redirect(Policy::none());
         if service_url.scheme() == "https" {
-            let tls = boson_http::tls::client_config(&service_peer_id).map_err(|error| {
-                NetworkError::new(format!("TLS setup failed: {error}"))
-            })?;
+            let tls = boson_http::tls::client_config(&service_peer_id)
+                .map_err(|error| Error::network(format!("TLS setup failed: {error}")))?;
             builder = builder.tls_backend_preconfigured(tls);
         }
-        let client = builder.build().map_err(|error| {
-            NetworkError::new(error.to_string())
-        })?;
+        let client = builder.build()?;
 
         Ok(Self {
             client,
@@ -158,22 +152,22 @@ impl IonStore {
     pub fn get_uri(&self, uri: &str) -> Result<GetRequest<'_>> {
         let rest = uri
             .strip_prefix("ions://")
-            .ok_or_else(|| ArgumentError::new("Not an ions:// address"))?;
+            .ok_or_else(|| Error::invalid_input("Not an ions:// address"))?;
         if rest.contains('?') || rest.contains('#') {
-            return Err(ArgumentError::new("Invalid Ion object URI").into());
+            return Err(Error::invalid_input("Invalid Ion object URI"));
         }
         let (authority, path) = rest
             .split_once('/')
-            .ok_or_else(|| ArgumentError::new("Invalid ions://<peerId>/<id> address"))?;
+            .ok_or_else(|| Error::invalid_input("Invalid ions://<peerId>/<id> address"))?;
         if authority.is_empty() || path.is_empty() || path.contains('/') {
-            return Err(ArgumentError::new("Invalid ions://<peerId>/<id> address").into());
+            return Err(Error::invalid_input("Invalid ions://<peerId>/<id> address"));
         }
         let peer = authority
             .parse::<Id>()
-            .map_err(|error| ArgumentError::new(format!("Invalid peer id: {error}")))?;
+            .map_err(|error| Error::invalid_input(format!("Invalid peer id: {error}")))?;
         let id = path
             .parse::<Id>()
-            .map_err(|error| ArgumentError::new(format!("Invalid object id: {error}")))?;
+            .map_err(|error| Error::invalid_input(format!("Invalid object id: {error}")))?;
         if peer == self.service_peer_id {
             Ok(self.get(&id))
         } else {
@@ -188,11 +182,10 @@ impl IonStore {
             .get(self.endpoint(&format!("objects/{id}"))?)
             .header(ACCEPT, "application/json")
             .send()
-            .await
-            .map_err(network_error)?;
+            .await?;
         match response.status() {
             StatusCode::OK => {
-                let value: Value = response.json().await.map_err(network_error)?;
+                let value: Value = response.json().await?;
                 Ok(Some(IonObject::from_json(&value)?))
             }
             StatusCode::NOT_FOUND => Ok(None),
@@ -206,8 +199,7 @@ impl IonStore {
             .client
             .head(self.endpoint(&format!("objects/{id}"))?)
             .send()
-            .await
-            .map_err(network_error)?;
+            .await?;
         match response.status() {
             StatusCode::OK => Ok(true),
             StatusCode::NOT_FOUND => Ok(false),
@@ -218,10 +210,10 @@ impl IonStore {
     pub async fn list(&self, page: u64, page_size: u64) -> Result<PaginatedResult<IonObject>> {
         self.check_open()?;
         if page < 1 {
-            return Err(ArgumentError::new("page must be >= 1").into());
+            return Err(Error::invalid_input("page must be >= 1"));
         }
         if page_size < 1 {
-            return Err(ArgumentError::new("pageSize must be >= 1").into());
+            return Err(Error::invalid_input("pageSize must be >= 1"));
         }
         let mut url = self.endpoint("objects")?;
         url.query_pairs_mut()
@@ -237,7 +229,7 @@ impl IonStore {
         if response.status() != StatusCode::OK {
             return Err(response_error(response).await.into());
         }
-        let page_value: IonObjectPage = response.json().await.map_err(network_error)?;
+        let page_value: IonObjectPage = response.json().await?;
         Ok(PaginatedResult::new(
             page_value.page,
             page_value.page_size,
@@ -268,7 +260,7 @@ impl IonStore {
         let content = request
             .content
             .take()
-            .ok_or_else(|| ArgumentError::new("No content provided"))?;
+            .ok_or_else(|| Error::invalid_input("No content provided"))?;
 
         let (plain, inferred_name, inferred_type) = match content {
             crate::PutContent::Bytes(bytes) => (bytes, None, None),
@@ -384,8 +376,7 @@ impl IonStore {
             .client
             .get(self.endpoint(&path)?)
             .send()
-            .await
-            .map_err(network_error)?;
+            .await?;
         if response.status() == StatusCode::NOT_FOUND {
             return Ok(None);
         }
@@ -399,7 +390,7 @@ impl IonStore {
         let expected_content_id = content_id_header.parse::<Id>().map_err(|error| {
             IonStoreError::integrity(format!("Malformed Ion-Content-Id header: {error}"))
         })?;
-        let body = response.bytes().await.map_err(network_error)?.to_vec();
+        let body = response.bytes().await?.to_vec();
         let digest: [u8; 32] = Sha256::digest(&body).into();
         let actual_content_id = Id::from_bytes(digest);
         if actual_content_id != expected_content_id {
@@ -463,12 +454,12 @@ impl IonStore {
     fn endpoint(&self, path: &str) -> Result<Url> {
         self.base_url
             .join(path.trim_start_matches('/'))
-            .map_err(|error| NetworkError::new(error.to_string()).into())
+            .map_err(|error| Error::network(error.to_string()))
     }
 
     fn check_open(&self) -> Result<()> {
         if self.is_closed() {
-            Err(StateError::new("Client is closed").into())
+            Err(Error::invalid_state("Client is closed"))
         } else {
             Ok(())
         }
@@ -479,10 +470,10 @@ impl IonStore {
         F: Fn(&str) -> reqwest::RequestBuilder,
     {
         let token = self.tokens.token()?;
-        let response = build(&token).send().await.map_err(network_error)?;
+        let response = build(&token).send().await?;
         if response.status() == StatusCode::UNAUTHORIZED && self.tokens.rejected(&token) {
             let fresh = self.tokens.token()?;
-            return build(&fresh).send().await.map_err(network_error);
+            return Ok(build(&fresh).send().await?);
         }
         Ok(response)
     }
@@ -507,10 +498,6 @@ fn header_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers.get(name).and_then(|value| value.to_str().ok())
 }
 
-fn network_error(error: reqwest::Error) -> Error {
-    IonStoreError::new(ErrorKind::Unknown, 0, -1, error.to_string()).into()
-}
-
 async fn response_error(response: Response) -> IonStoreError {
     let status = response.status().as_u16();
     let retry_after = response
@@ -523,11 +510,10 @@ async fn response_error(response: Response) -> IonStoreError {
 }
 
 fn insert_header(headers: &mut HeaderMap, name: &str, value: &str) -> Result<()> {
-    let name = HeaderName::from_bytes(name.as_bytes()).map_err(|error| {
-        ArgumentError::new(format!("Invalid header name '{name}': {error}"))
-    })?;
+    let name = HeaderName::from_bytes(name.as_bytes())
+        .map_err(|error| Error::invalid_input(format!("Invalid header name '{name}': {error}")))?;
     let value = HeaderValue::from_str(value).map_err(|error| {
-        ArgumentError::new(format!("Invalid header value for '{name}': {error}"))
+        Error::invalid_input(format!("Invalid header value for '{name}': {error}"))
     })?;
     headers.insert(name, value);
     Ok(())

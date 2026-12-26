@@ -27,11 +27,9 @@ use std::{
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde_cbor::Value as Cbor;
 
-use boson_api::{
-    errors::{Result, StateError},
-    signature::KeyPair,
-    Id,
-};
+use boson_api::{signature::KeyPair, Id};
+
+use crate::{Error, Result};
 
 const TOKEN_LIFETIME_SECS: i64 = 600;
 const TOKEN_BACKDATE_SECS: i64 = 60;
@@ -66,9 +64,10 @@ impl TokenSource {
 
     pub(crate) fn token(&self) -> Result<String> {
         let now = unix_seconds()?;
-        let mut cache = self.cache.lock().map_err(|_| {
-            StateError::new("Ion Store token cache lock poisoned")
-        })?;
+        let mut cache = self
+            .cache
+            .lock()
+            .map_err(|_| Error::invalid_state("Ion Store token cache lock poisoned"))?;
         if let Some(token) = cache.token.as_ref() {
             if now < cache.expires_at - REFRESH_MARGIN_SECS {
                 return Ok(token.clone());
@@ -133,5 +132,5 @@ fn unix_seconds() -> Result<i64> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_secs() as i64)
-        .map_err(|error| StateError::new(format!("System clock error: {error}")).into())
+        .map_err(|error| Error::invalid_state(format!("System clock error: {error}")))
 }

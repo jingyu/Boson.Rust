@@ -46,12 +46,8 @@ use rumqttc::{
     tokio_rustls::rustls::ClientConfig
 };
 
-use boson_api::{
-    Identity,
-    Result,
-    errors::StateError
-};
-use crate::errors::{AuthenticationError};
+use boson_api::Identity;
+use crate::{Error, Result};
 use crate::internal::{
     topic::Topic,
     engine::ClientEngine
@@ -81,14 +77,14 @@ impl ClientEngine {
         self.mqtt_client
             .borrow()
             .clone()
-            .ok_or_else(|| StateError::new("Messaging client is not running").into())
+            .ok_or_else(|| Error::invalid_state("Messaging client is not running"))
     }
 
     pub(super) fn password(&self) -> Result<String> {
         let nonce = boson_api::random_bytes(16);
         let signature = self.device_identity
             .sign(&nonce)
-            .map_err(|error| AuthenticationError::new(error.to_string()))?;
+            .map_err(|error| Error::authentication(error.to_string()))?;
 
         let mut proof = Vec::with_capacity(nonce.len() + signature.len());
         proof.extend_from_slice(&nonce);
@@ -167,9 +163,9 @@ impl ClientEngine {
 
         info!("Disconnecting from messaging server");
         client.disconnect().await
-            .map_err(|error| -> boson_api::Error {
+            .map_err(|error| {
                 error!("Failed to disconnect from messaging server: {error}");
-                StateError::new(format!("Disconnecting from messaging server error: {error}"))
+                Error::invalid_state(format!("Disconnecting from messaging server error: {error}"))
             })
     }
 
@@ -204,7 +200,7 @@ impl ClientEngine {
         ];
         self.client()?.subscribe_many(topics).await.map_err(|e| {
             error!("Failed to subscribe to MQTT topics: {e}");
-            StateError::new(format!("Subscribing topics failed: {e}")).into()
+            Error::invalid_state(format!("Subscribing topics failed: {e}"))
         })
     }
 
@@ -230,7 +226,7 @@ impl ClientEngine {
             tokio::time::sleep_until(deadline).await;
         }
         self.poll().await.map_err(|error| {
-            StateError::new(format!("MQTT polling failed: {error}")).into()
+            Error::invalid_state(format!("MQTT polling failed: {error}"))
         })
     }
 

@@ -53,14 +53,12 @@ use crate::storage::{
     update_value_announced_time,
     user_version,
 };
-use boson_api::{
-    as_ms,
-    errors::{ArgumentError, StateError},
-    Error, Id, PeerInfo, Result, Value,
-};
+use boson_api::{as_ms, Id, PeerInfo, Value};
+
+use crate::{Error, Result};
 
 fn db_err(e: impl std::fmt::Display) -> Error {
-    StateError::new(e.to_string())
+    Error::storage(e.to_string())
 }
 
 pub(crate) struct SqliteStorage {
@@ -125,7 +123,7 @@ fn db_peer_to_info(p: DbPeer) -> PeerInfo {
 impl DataStorage for SqliteStorage {
     fn open(&mut self, path: &str) -> Result<()> {
         let conn = SqliteConnection::establish(path)
-            .map_err(|e| StateError::new(format!("Failed to open SQLite at '{}': {}", path, e)))?;
+            .map_err(|e| Error::storage(format!("Failed to open SQLite at '{}': {}", path, e)))?;
 
         unsafe {
             *self.connection.get() = Some(conn);
@@ -133,10 +131,10 @@ impl DataStorage for SqliteStorage {
 
         let ver = user_version(self.conn());
         if ver < 5 && !drop_tbs(self.conn()) {
-            return Err(StateError::new("Failed to drop old db tables"));
+            return Err(Error::storage("Failed to drop old db tables"));
         }
         if !create_tbs(self.conn()) {
-            return Err(StateError::new("Failed to create db tables"));
+            return Err(Error::storage("Failed to create db tables"));
         }
         Ok(())
     }
@@ -224,7 +222,7 @@ impl DataStorage for SqliteStorage {
     // ── peers ───
     fn put_peer(&mut self, peer: PeerInfo, persistent: bool) -> Result<()> {
         if !peer.is_valid() {
-            return Err(ArgumentError::new("peer signature validation failed"));
+            return Err(Error::invalid_input("peer signature validation failed"));
         }
         let now = as_ms!(SystemTime::now()) as i64;
         let p = NewPeer {

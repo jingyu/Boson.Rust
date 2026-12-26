@@ -19,9 +19,11 @@
 // SOFTWARE.
 
 use boson::director::{self, Client, Device, NodeStatus, Profile, Service, UserRegistration};
-use boson::{signature, Id, Result};
+use boson::{signature, Id};
 use clap::Args;
 use std::{env, time::UNIX_EPOCH};
+
+use crate::Result;
 
 /// How to reach the Director of the super node.
 #[derive(Args, Debug)]
@@ -142,11 +144,7 @@ fn resolve_director_url(cli: &ConnectionOptions, input_url: Option<&str>) -> Res
         .map(str::to_owned)
         .or_else(|| cli.director_url.clone())
         .or_else(|| env::var("BOSON_DIRECTOR_URL").ok())
-        .ok_or_else(|| {
-            boson::errors::ArgumentError::new(
-                "Director URL must be provided or set in $BOSON_DIRECTOR_URL",
-            )
-        })?;
+        .ok_or("Director URL must be provided or set in $BOSON_DIRECTOR_URL")?;
     Ok(url)
 }
 
@@ -182,21 +180,15 @@ async fn user_command(
         .transpose()?;
 
     let Some(user_key) = user_key_opt else {
-        return Err(boson::errors::ArgumentError::new(
-            "User key must be provided or set in $BOSON_USER_PRIVATE_KEY",
-        ));
+        return Err("User key must be provided or set in $BOSON_USER_PRIVATE_KEY".into());
     };
 
     let Some(user_id) = user_id_arg else {
-        return Err(boson::errors::ArgumentError::new(
-            "User ID must be provided or set in $BOSON_USER_ID",
-        ));
+        return Err("User ID must be provided or set in $BOSON_USER_ID".into());
     };
 
     if user_id != Id::from(user_key.public_key()) {
-        return Err(boson::errors::ArgumentError::new(
-            "User ID {user_id}does not match the provided user key",
-        ));
+        return Err(format!("User ID {user_id} does not match the provided user key").into());
     }
 
     let dir_opts = director::Options::new(&director_url)?
@@ -278,7 +270,7 @@ async fn reguser_command(
                     print_devices(&devices, Some(&user_id));
                 }
             } else {
-                return Err(e);
+                return Err(e.into());
             }
         }
     }
@@ -300,11 +292,9 @@ async fn regdev_command(
     let user_sk_str = user_key_arg
         .map(str::to_owned)
         .or_else(|| env::var("BOSON_USER_PRIVATE_KEY").ok())
-        .ok_or_else(|| {
-            boson::errors::ArgumentError::new(
-                "--user-key or $BOSON_USER_PRIVATE_KEY must be specified to authorize device registration",
-            )
-        })?;
+        .ok_or(
+            "--user-key or $BOSON_USER_PRIVATE_KEY must be specified to authorize device registration",
+        )?;
     let user_sk = signature::PrivateKey::try_from(user_sk_str.as_str())?;
 
     let dev_sk = signature::PrivateKey::try_from(device_key_arg)?;

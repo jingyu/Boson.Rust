@@ -29,12 +29,12 @@ use std::{
 use boson_api::{
     CryptoContext,
     Id,
-    Result,
 };
 use crate::{
     ContactType,
     ContactHandler,
-    ContactEditorHandler
+    ContactEditorHandler,
+    Result,
 };
 use crate::internal::{
     OpaqueContact,

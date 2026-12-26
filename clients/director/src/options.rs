@@ -22,10 +22,11 @@ use std::fmt;
 use url::Url;
 
 use boson_api::{
-    errors::{ArgumentError, Result},
     signature::{KeyPair, PrivateKey},
     Id,
 };
+
+use crate::{Error, Result};
 
 #[derive(Clone)]
 pub struct DirectorOptions {
@@ -164,12 +165,12 @@ impl DirectorOptions {
 
     pub(crate) fn check_completeness(&self) -> Result<()> {
         if self.user_id.is_none() && self.device_key.is_some() {
-            return Err(ArgumentError::new(
+            return Err(Error::invalid_input(
                 "A device key requires a user key or user ID",
             ));
         }
         if self.user_id.is_some() && self.user_key.is_none() && self.device_key.is_none() {
-            return Err(ArgumentError::new("A user ID requires a device key"));
+            return Err(Error::invalid_input("A user ID requires a device key"));
         }
         Ok(())
     }
@@ -199,9 +200,9 @@ impl fmt::Display for DirectorOptions {
 }
 
 fn parse_director_url(url: &str) -> Result<Url> {
-    let url = Url::parse(url).map_err(|e| ArgumentError::new(e.to_string()))?;
+    let url = Url::parse(url).map_err(|e| Error::invalid_input(e.to_string()))?;
     if !matches!(url.scheme(), "http" | "https") {
-        return Err(ArgumentError::new("Director URL must use http or https"));
+        return Err(Error::invalid_input("Director URL must use http or https"));
     }
     Ok(url)
 }

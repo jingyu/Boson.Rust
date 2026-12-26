@@ -22,12 +22,12 @@ use std::sync::Arc;
 
 use boson_api::{
     cryptobox::Nonce,
-    errors::ArgumentError,
     CryptoIdentity,
     Id,
     Identity,
     Signature,
 };
+use crate::Error;
 
 use super::{
     ContextKind,
@@ -204,11 +204,11 @@ fn rejects_other_senders() {
     let other = CryptoIdentity::new();
     let mut context = context(false, *contact.id());
     let error = context.rx_crypto_context_for(other.id()).unwrap_err();
-    assert!(error.is::<ArgumentError>());
+    assert!(matches!(error, Error::InvalidInput(_)));
     assert!(context.rx_crypto_context.is_none());
     context.rx_crypto_context_for(contact.id()).unwrap();
     let error = context.rx_crypto_context_for(other.id()).unwrap_err();
-    assert!(error.is::<ArgumentError>());
+    assert!(matches!(error, Error::InvalidInput(_)));
     assert_eq!(context.rx_crypto_context().unwrap().id(), contact.id());
 }
 

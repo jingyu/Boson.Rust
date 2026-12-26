@@ -28,18 +28,14 @@ use std::{
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use boson_api::{
-    errors::{ArgumentError, Error, Result, SignatureError},
-    utils,
-    CryptoIdentity, Id,
-};
+use boson_api::{utils, CryptoIdentity, Id};
 
 use crate::{
     card::{Card, Service as CardService},
     did_constants as constants,
     proof::{Proof, ProofPurpose, ProofType},
     w3c::{DIDDocumentBuilder, VerifiableCredential as VC},
-    DIDUrl,
+    DIDUrl, Error, Result,
     VerificationMethod as VM,
     VerificationMethodType,
 };
@@ -401,7 +397,7 @@ impl DIDDocument {
         if self.is_genuine() {
             Ok(())
         } else {
-            Err(SignatureError::new("Document signature is not valid"))
+            Err(Error::invalid_signature("Document signature is not valid"))
         }
     }
 
@@ -409,7 +405,7 @@ impl DIDDocument {
     pub fn validate_structure(&self) -> Result<()> {
         let methods = self.verification_methods();
         if methods.iter().any(|method| method.is_reference()) {
-            return Err(ArgumentError::new(
+            return Err(Error::invalid_input(
                 "verificationMethod must not contain references",
             ));
         }
@@ -417,7 +413,7 @@ impl DIDDocument {
             if method.is_reference()
                 && !methods.iter().any(|candidate| candidate.id() == method.id())
             {
-                return Err(ArgumentError::new(
+                return Err(Error::invalid_input(
                     "authentication contains an invalid reference",
                 ));
             }
@@ -426,7 +422,7 @@ impl DIDDocument {
             if method.is_reference()
                 && !methods.iter().any(|candidate| candidate.id() == method.id())
             {
-                return Err(ArgumentError::new(
+                return Err(Error::invalid_input(
                     "assertion contains an invalid reference",
                 ));
             }
@@ -480,13 +476,11 @@ impl DIDDocument {
     }
 
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
-        serde_cbor::to_vec(self)
-            .map_err(|e| ArgumentError::new(format!("Failed to encode DIDDocument: {}", e)))
+        Ok(serde_cbor::to_vec(self)?)
     }
 
     pub fn to_pretty_string(&self) -> Result<String> {
-        serde_json::to_string_pretty(self)
-            .map_err(|e| ArgumentError::new(format!("Failed to encode DIDDocument: {}", e)))
+        Ok(serde_json::to_string_pretty(self)?)
     }
 
     pub fn builder(subject: CryptoIdentity) -> DIDDocumentBuilder {
@@ -511,9 +505,7 @@ impl TryFrom<&str> for DIDDocument {
     type Error = Error;
 
     fn try_from(data: &str) -> Result<Self> {
-        let document: Self = serde_json::from_str(data).map_err(|e|
-            ArgumentError::new(format!("Failed to parse DIDDocument from string: {}", e))
-        )?;
+        let document: Self = serde_json::from_str(data)?;
         document.validate_structure()?;
         Ok(document)
     }
@@ -531,9 +523,7 @@ impl TryFrom<&[u8]> for DIDDocument {
     type Error = Error;
 
     fn try_from(data: &[u8]) -> Result<Self> {
-        let document: Self = serde_cbor::from_slice(data).map_err(|e|
-            ArgumentError::new(format!("Failed to parse DIDDocument from bytes: {}", e))
-        )?;
+        let document: Self = serde_cbor::from_slice(data)?;
         document.validate_structure()?;
         Ok(document)
     }

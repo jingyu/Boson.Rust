@@ -20,11 +20,7 @@
 
 use serde::{Serialize, Deserialize};
 
-use boson_api::{
-    errors::ArgumentError,
-    Error,
-    Result,
-};
+use crate::{Error, Result};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[repr(i32)]
 pub(crate) enum Method {
@@ -83,7 +79,7 @@ impl TryFrom<i32> for Method {
             14 => Ok(Method::ChannelJoin),
             15 => Ok(Method::ChannelLeave),
             16 => Ok(Method::ChannelInfo),
-            _ => Err(ArgumentError::new(format!("Invalid RPC method: {value}"))),
+            _ => Err(Error::invalid_input(format!("Invalid RPC method: {value}"))),
         }
     }
 }

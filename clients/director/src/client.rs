@@ -27,25 +27,17 @@ use std::sync::{
 };
 use url::Url;
 
-use boson_api::{
-    cryptobox,
-    errors::{Error, IOError, MalformedError, NetworkError, Result, StateError},
-    signature, Id,
-};
+use boson_api::{cryptobox, signature, Id};
 use boson_crypto::pow::registration::{self, Proof};
 
 // Nonces the proof-of-work solver may try before it gives up, as the Java SDK's DirectorClient.
 const MAX_POW_NONCES: u64 = 1_000_000;
-use super::errors::{
-    ConflictError, ForbiddenError, InvalidRequestError, NotEnabledError, NotFoundError,
-    PassphraseRequiredError, ProfileChangedError, RateLimitError, RegistrationDisabledError,
-    ServerError, ServiceBusyError, UnauthorizedError,
-};
 use super::{
     base64url, sign_device_authorization, sign_nonce, Avatar, AvatarChange, AvatarRefresh, Device,
-    LinkedIdentity, NodeStatus, Options, PaginatedResult, PairingCode, Payment, PaymentTransaction,
-    PendingDevice, Plan, Profile, ProfileUpdate, PublicProfile, RecoveryMethods, SecurityEvent,
-    SignInRequest, Subscription, SubscriptionOrder, UserPlan, UserRegistration,
+    Error, LinkedIdentity, NodeStatus, Options, PaginatedResult, PairingCode, Payment,
+    PaymentTransaction, PendingDevice, Plan, Profile, ProfileUpdate, PublicProfile,
+    RecoveryMethods, Result, SecurityEvent, SignInRequest, Subscription, SubscriptionOrder,
+    UserPlan, UserRegistration,
 };
 
 const API_PREFIX: &str = "api/v1/client";
@@ -90,10 +82,10 @@ impl Client {
             // CA-signed certificates are validated as usual either way; with the node id known, a
             // self-signed certificate proving that identity is accepted too.
             let tls = boson_http::tls::client_config(node_id)
-                .map_err(|e| NetworkError::new(format!("TLS setup failed: {e}")))?;
+                .map_err(|e| Error::network(format!("TLS setup failed: {e}")))?;
             b = b.tls_backend_preconfigured(tls);
         }
-        let client = b.build().map_err(|e| NetworkError::new(e.to_string()))?;
+        let client = b.build()?;
 
         let device_id = options.device_id().cloned();
         Ok(Self {
@@ -175,10 +167,10 @@ impl Client {
         let node_id = body
             .get("id")
             .and_then(Value::as_str)
-            .ok_or_else(|| MalformedError::new("missing 'id'"))?;
+            .ok_or_else(|| Error::malformed("missing 'id'"))?;
         let id = node_id
             .parse::<Id>()
-            .map_err(|e| MalformedError::new(format!("error parsing node id {e}")))?;
+            .map_err(|e| Error::malformed(format!("error parsing node id {e}")))?;
         Ok(id)
     }
 
@@ -201,12 +193,12 @@ impl Client {
         self.check_open()?;
 
         let Some(user_key) = self.options.user_key() else {
-            return Err(StateError::new("Registering a user needs the user key"));
+            return Err(Error::invalid_state("Registering a user needs the user key"));
         };
 
         let initial_device_key = if registration.has_initial_device() {
             let Some(key) = self.options.device_key() else {
-                return Err(StateError::new(
+                return Err(Error::invalid_state(
                     "Registering an initial device needs the device ID",
                 ));
             };
@@ -240,8 +232,8 @@ impl Client {
             .map_err(|error| error.to_string())
         })
         .await
-        .map_err(|error| StateError::new(format!("Registration solver failed: {error}")))?
-        .map_err(|error| StateError::new(format!("{error}")))?;
+        .map_err(|error| Error::invalid_state(format!("Registration solver failed: {error}")))?
+        .map_err(Error::invalid_state)?;
 
         self.submit_registration(
             registration,
@@ -261,7 +253,7 @@ impl Client {
         passphrase: Option<&str>,
     ) -> Result<()> {
         let Some(key) = self.options.device_key() else {
-            return Err(StateError::new(
+            return Err(Error::invalid_state(
                 "No device key configured; pass a device key to register",
             ));
         };
@@ -281,22 +273,20 @@ impl Client {
         self.check_identity()?;
 
         if name.trim().is_empty() || app.trim().is_empty() {
-            return Err(InvalidRequestError::new(
-                "Device name and app name cannot be empty",
+            return Err(Error::InvalidRequest(
+                "Device name and app name cannot be empty".to_owned(),
             ));
         }
 
         let nonce = boson_api::random_array::<AUTH_NONCE_BYTES>();
         let device_id = Id::from(key.public_key());
-        let device_sig = sign_nonce(key.private_key(), &nonce)
-            .map_err(|e| MalformedError::new(e.to_string()))?;
+        let device_sig = sign_nonce(key.private_key(), &nonce)?;
         let Some(user_key) = self.options.user_key() else {
-            return Err(StateError::new(
+            return Err(Error::invalid_state(
                 "Registering a device needs the user's private key",
             ));
         };
-        let user_sig = sign_device_authorization(user_key.private_key(), &device_id, &nonce)
-            .map_err(|e| MalformedError::new(e.to_string()))?;
+        let user_sig = sign_device_authorization(user_key.private_key(), &device_id, &nonce)?;
         let mut body = json!({
             "deviceId": device_id,
             "deviceName": name,
@@ -307,7 +297,7 @@ impl Client {
         });
         if let Some(passphrase) = passphrase {
             if passphrase.is_empty() {
-                return Err(InvalidRequestError::new("Passphrase cannot be empty"));
+                return Err(Error::InvalidRequest("Passphrase cannot be empty".to_owned()));
             }
             body["passphrase"] = json!(passphrase);
         }
@@ -331,7 +321,7 @@ impl Client {
         let mut body = json!({});
         if let Some(passphrase) = passphrase {
             if passphrase.is_empty() {
-                return Err(InvalidRequestError::new("Passphrase cannot be empty"));
+                return Err(Error::InvalidRequest("Passphrase cannot be empty".to_owned()));
             }
             body["passphrase"] = json!(passphrase);
         }
@@ -377,12 +367,12 @@ impl Client {
         self.check_identity()?;
 
         if passphrase.map(|p| p.is_empty()).unwrap_or(false) {
-            return Err(InvalidRequestError::new("Passphrase cannot be empty"));
+            return Err(Error::InvalidRequest("Passphrase cannot be empty".to_owned()));
         }
 
         if update.is_empty() {
-            return Err(InvalidRequestError::new(
-                "The profile update changes nothing",
+            return Err(Error::InvalidRequest(
+                "The profile update changes nothing".to_owned(),
             ));
         }
         let mut body = Value::Object(update.fields());
@@ -407,7 +397,7 @@ impl Client {
         self.check_identity()?;
 
         if image.is_empty() {
-            return Err(InvalidRequestError::new("The avatar image is empty"));
+            return Err(Error::InvalidRequest("The avatar image is empty".to_owned()));
         }
         let content_type = avatar_content_type(content_type)?;
         let body = self
@@ -423,7 +413,7 @@ impl Client {
         body.get("uri")
             .and_then(Value::as_str)
             .map(str::to_owned)
-            .ok_or_else(|| MalformedError::new("missing 'uri'").into())
+            .ok_or_else(|| Error::malformed("missing 'uri'"))
     }
 
     /// Uploads an avatar from a file, deriving the content type from the extension.
@@ -434,9 +424,7 @@ impl Client {
         let content_type = avatar_content_type_of(file)?;
         self.check_open()?;
         self.check_identity()?;
-        let image = tokio::fs::read(file)
-            .await
-            .map_err(|error| IOError::new(error.to_string()))?;
+        let image = tokio::fs::read(file).await?;
         self.update_avatar(&image, content_type).await
     }
 
@@ -466,7 +454,7 @@ impl Client {
                 let subscription: Subscription = response
                     .json()
                     .await
-                    .map_err(|e| MalformedError::new(e.to_string()))?;
+                    .map_err(|e| Error::malformed(e.to_string()))?;
                 Some(subscription)
             }
         };
@@ -497,7 +485,7 @@ impl Client {
         self.check_identity()?;
 
         if passphrase.is_empty() || current.is_some_and(str::is_empty) {
-            return Err(InvalidRequestError::new("Passphrase cannot be empty"));
+            return Err(Error::InvalidRequest("Passphrase cannot be empty".to_owned()));
         }
 
         let mut body = json!({"passphrase": passphrase});
@@ -516,11 +504,11 @@ impl Client {
             .await
         {
             Ok(body) => body,
-            Err(error) if error.downcast_ref::<NotFoundError>().is_some() => {
-                return Err(RegistrationDisabledError::new(
-                    404,
-                    "This node does not accept proof-of-work registration; it registers users through OAuth only",
-                ));
+            Err(Error::NotFound(_)) => {
+                return Err(Error::RegistrationDisabled {
+                    status: 404,
+                    message: "This node does not accept proof-of-work registration; it registers users through OAuth only".to_owned(),
+                });
             }
             Err(error) => return Err(error),
         };
@@ -561,7 +549,7 @@ impl Client {
                     &solution.pow_nonce,
                     challenge.effort,
                 )
-                .map_err(|error| MalformedError::new(error.to_string()))?,
+                .map_err(|error| Error::malformed(error.to_string()))?,
             ));
             "usersAndInitialDevice"
         } else {
@@ -573,21 +561,21 @@ impl Client {
             .get("token")
             .and_then(Value::as_str)
             .map(str::to_owned)
-            .ok_or_else(|| MalformedError::new("missing 'token'"))?;
+            .ok_or_else(|| Error::malformed("missing 'token'"))?;
         self.set_token(Some(token));
         Ok(())
     }
 
     fn check_open(&self) -> Result<()> {
         if self.is_closed() {
-            Err(StateError::new("Client is closed"))
+            Err(Error::invalid_state("Client is closed"))
         } else {
             Ok(())
         }
     }
     fn check_identity(&self) -> Result<()> {
         if self.options.user_id().is_none() {
-            Err(StateError::new("This call needs a user identity"))
+            Err(Error::invalid_state("This call needs a user identity"))
         } else {
             Ok(())
         }
@@ -611,7 +599,7 @@ impl Client {
             .await?
             .json()
             .await
-            .map_err(|e| MalformedError::new(e.to_string()).into())
+            .map_err(|e| Error::malformed(e.to_string()))
     }
 
     async fn http_call(
@@ -627,7 +615,7 @@ impl Client {
         response
             .json()
             .await
-            .map_err(|e| MalformedError::new(e.to_string()).into())
+            .map_err(|e| Error::malformed(e.to_string()))
     }
     async fn raw(
         &self,
@@ -651,7 +639,7 @@ impl Client {
         headers: &[(String, String)],
     ) -> Result<reqwest::Response> {
         if self.is_closed() {
-            return Err(StateError::new("Client is closed"));
+            return Err(Error::invalid_state("Client is closed"));
         }
         let token = if authenticated {
             Some(self.access_token().await?)
@@ -673,15 +661,12 @@ impl Client {
                 .header(reqwest::header::CONTENT_TYPE, content_type)
                 .body(body);
         }
-        let response = request
-            .send()
-            .await
-            .map_err(|e| NetworkError::new(e.to_string()))?;
+        let response = request.send().await?;
         if authenticated && response.status() == StatusCode::UNAUTHORIZED {
             self.clear_token();
             let err_text = response.text().await.unwrap_or_default();
             let err_msg = parse_error_message(&err_text);
-            return Err(UnauthorizedError::new(err_msg));
+            return Err(Error::Unauthorized(err_msg));
         }
         Ok(response)
     }
@@ -711,18 +696,17 @@ impl Client {
             .post(self.url("auth")?)
             .bearer_auth(sign_in_token)
             .send()
-            .await
-            .map_err(|e| NetworkError::new(e.to_string()))?;
+            .await?;
         let token = self
             .check_response(response)
             .await?
             .json::<Value>()
             .await
-            .map_err(|e| MalformedError::new(e.to_string()))?
+            .map_err(|e| Error::malformed(e.to_string()))?
             .get("token")
             .and_then(Value::as_str)
             .map(str::to_owned)
-            .ok_or_else(|| MalformedError::new("missing 'token'"))?;
+            .ok_or_else(|| Error::malformed("missing 'token'"))?;
         self.set_token(Some(token.clone()));
         Ok(token)
     }
@@ -735,19 +719,19 @@ impl Client {
         };
 
         let Some(user_id) = self.options.user_id() else {
-            return Err(StateError::new("This call needs a user identity"));
+            return Err(Error::invalid_state("This call needs a user identity"));
         };
         let Some(key) = self
             .options
             .user_key()
             .or_else(|| self.options.device_key())
         else {
-            return Err(StateError::new("This call needs a user identity"));
+            return Err(Error::invalid_state("This call needs a user identity"));
         };
         let issuer = Id::from(key.public_key());
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map_err(|error| StateError::new(format!("System clock error: {error}")))?;
+            .map_err(|error| Error::invalid_state(format!("System clock error: {error}")))?;
         let issued_at = i128::from(now.as_secs()) - SIGN_IN_TOKEN_BACKDATE_SECS;
         let protected = serde_cbor::to_vec(&BTreeMap::from([(1, -8)]))?;
         // RFC 8392 claim labels, plus Boson's client_id (12) for device sign-in.
@@ -891,7 +875,7 @@ impl Client {
         response
             .json::<Device>()
             .await
-            .map_err(|error| MalformedError::new(error.to_string()).into())
+            .map_err(|error| Error::malformed(error.to_string()))
     }
 
     /// Lists the account's security log, newest first.
@@ -902,7 +886,7 @@ impl Client {
     /// Lists the newest `limit` events of the account's security log, from 1 to 200.
     pub async fn list_security_events_limit(&self, limit: u32) -> Result<Vec<SecurityEvent>> {
         if !(1..=200).contains(&limit) {
-            return Err(InvalidRequestError::new("limit is from 1 to 200"));
+            return Err(Error::InvalidRequest("limit is from 1 to 200".to_owned()));
         }
         self.get_list(&format!("security/events?limit={limit}"))
             .await
@@ -948,13 +932,12 @@ impl Client {
         let value: Value = response
             .json()
             .await
-            .map_err(|error| MalformedError::new(error.to_string()))?;
+            .map_err(|error| Error::malformed(error.to_string()))?;
         let identities = value
             .get("identities")
             .cloned()
             .unwrap_or_else(|| json!([]));
-        serde_json::from_value(identities)
-            .map_err(|error| MalformedError::new(error.to_string()).into())
+        serde_json::from_value(identities).map_err(|error| Error::malformed(error.to_string()))
     }
 
     /// Unlinks one of the user's OAuth sign-ins.
@@ -981,7 +964,7 @@ impl Client {
     pub async fn make_recovery_codes(&self, passphrase: &str) -> Result<Vec<String>> {
         self.check_open()?;
         if passphrase.is_empty() {
-            return Err(InvalidRequestError::new("passphrase cannot be empty"));
+            return Err(Error::InvalidRequest("passphrase cannot be empty".to_owned()));
         }
         let response = self
             .raw(
@@ -996,17 +979,17 @@ impl Client {
         let value: Value = response
             .json()
             .await
-            .map_err(|error| MalformedError::new(error.to_string()))?;
+            .map_err(|error| Error::malformed(error.to_string()))?;
         let codes = value
             .get("recoveryCodes")
             .and_then(Value::as_array)
-            .ok_or_else(|| MalformedError::new("missing 'recoveryCodes'"))?;
+            .ok_or_else(|| Error::malformed("missing 'recoveryCodes'"))?;
         codes
             .iter()
             .map(|code| {
                 code.as_str()
                     .map(str::to_owned)
-                    .ok_or_else(|| MalformedError::new("invalid recovery code").into())
+                    .ok_or_else(|| Error::malformed("invalid recovery code"))
             })
             .collect()
     }
@@ -1019,11 +1002,11 @@ impl Client {
         let value: Value = response
             .json()
             .await
-            .map_err(|error| MalformedError::new(error.to_string()))?;
+            .map_err(|error| Error::malformed(error.to_string()))?;
         let methods = value
             .get("recoveryMethods")
             .and_then(Value::as_object)
-            .ok_or_else(|| MalformedError::new("missing 'recoveryMethods'"))?;
+            .ok_or_else(|| Error::malformed("missing 'recoveryMethods'"))?;
         let number = |name: &str| {
             methods
                 .get(name)
@@ -1075,7 +1058,7 @@ impl Client {
         self.check_open()?;
         self.check_identity()?;
         if image.is_empty() {
-            return Err(InvalidRequestError::new("The avatar image is empty"));
+            return Err(Error::InvalidRequest("The avatar image is empty".to_owned()));
         }
         let content_type = avatar_content_type(content_type)?;
         let headers = if_revision
@@ -1095,7 +1078,7 @@ impl Client {
         let value: Value = response
             .json()
             .await
-            .map_err(|error| MalformedError::new(error.to_string()))?;
+            .map_err(|error| Error::malformed(error.to_string()))?;
         let uri = value.get("uri").and_then(Value::as_str).map(str::to_owned);
         let revision = value
             .get("profileRevision")
@@ -1141,10 +1124,12 @@ impl Client {
     pub async fn subscribe(&self, plan_id: i32, billing_cycles: i32) -> Result<SubscriptionOrder> {
         self.check_open()?;
         if plan_id <= 0 {
-            return Err(InvalidRequestError::new("planId must be positive"));
+            return Err(Error::InvalidRequest("planId must be positive".to_owned()));
         }
         if billing_cycles <= 0 {
-            return Err(InvalidRequestError::new("billingCycles must be positive"));
+            return Err(Error::InvalidRequest(
+                "billingCycles must be positive".to_owned(),
+            ));
         }
         let response = self
             .raw(
@@ -1159,7 +1144,7 @@ impl Client {
         response
             .json::<SubscriptionOrder>()
             .await
-            .map_err(|error| MalformedError::new(error.to_string()).into())
+            .map_err(|error| Error::malformed(error.to_string()))
     }
 
     /// Lists the user's subscriptions, all on one page.
@@ -1174,8 +1159,8 @@ impl Client {
         page_size: u64,
     ) -> Result<PaginatedResult<Subscription>> {
         if page == 0 || page_size == 0 {
-            return Err(InvalidRequestError::new(
-                "page and pageSize must be positive",
+            return Err(Error::InvalidRequest(
+                "page and pageSize must be positive".to_owned(),
             ));
         }
         self.fetch_page("subscriptions", page, page_size).await
@@ -1196,7 +1181,7 @@ impl Client {
             .json::<Subscription>()
             .await
             .map(Some)
-            .map_err(|error| MalformedError::new(error.to_string()).into())
+            .map_err(|error| Error::malformed(error.to_string()))
     }
 
     /// Gets one of the user's subscriptions.
@@ -1214,7 +1199,9 @@ impl Client {
     ) -> Result<SubscriptionOrder> {
         self.check_open()?;
         if billing_cycles <= 0 {
-            return Err(InvalidRequestError::new("billingCycles must be positive"));
+            return Err(Error::InvalidRequest(
+                "billingCycles must be positive".to_owned(),
+            ));
         }
         let response = self
             .raw(
@@ -1229,7 +1216,7 @@ impl Client {
         response
             .json::<SubscriptionOrder>()
             .await
-            .map_err(|error| MalformedError::new(error.to_string()).into())
+            .map_err(|error| Error::malformed(error.to_string()))
     }
 
     /// Upgrades one of the user's subscriptions to another plan.
@@ -1240,7 +1227,7 @@ impl Client {
     ) -> Result<SubscriptionOrder> {
         self.check_open()?;
         if plan_id <= 0 {
-            return Err(InvalidRequestError::new("planId must be positive"));
+            return Err(Error::InvalidRequest("planId must be positive".to_owned()));
         }
         let response = self
             .raw(
@@ -1255,7 +1242,7 @@ impl Client {
         response
             .json::<SubscriptionOrder>()
             .await
-            .map_err(|error| MalformedError::new(error.to_string()).into())
+            .map_err(|error| Error::malformed(error.to_string()))
     }
 
     /// Lists the user's payments, all on one page.
@@ -1270,8 +1257,8 @@ impl Client {
         page_size: u64,
     ) -> Result<PaginatedResult<Payment>> {
         if page == 0 || page_size == 0 {
-            return Err(InvalidRequestError::new(
-                "page and pageSize must be positive",
+            return Err(Error::InvalidRequest(
+                "page and pageSize must be positive".to_owned(),
             ));
         }
         self.fetch_page("payments", page, page_size).await
@@ -1316,40 +1303,38 @@ impl Client {
         let pending = self
             .get_device_registration(registration_id)
             .await?
-            .ok_or_else(|| NotFoundError::new("No such device registration request"))?;
+            .ok_or_else(|| Error::NotFound("No such device registration request".to_owned()))?;
         let mut body = serde_json::Map::new();
         body.insert("approved".to_owned(), json!(true));
 
         if pending.wants_user_key() {
             let code = code.ok_or_else(|| {
-                StateError::new(
+                Error::invalid_state(
                     "This device asks for the user key: approve it with the pairing code it shows",
                 )
             })?;
             let user_key = self.options.user_key().ok_or_else(|| {
-                StateError::new(
+                Error::invalid_state(
                     "This device asks for the user key, which this client does not have",
                 )
             })?;
             let receiver = cryptobox::PublicKey::try_from(code.public_key()).map_err(|error| {
-                MalformedError::new(format!("invalid pairing public key: {error}"))
+                Error::malformed(format!("invalid pairing public key: {error}"))
             })?;
             let sealed = cryptobox::CryptoBox::encrypt_sealed(
                 user_key.private_key().as_bytes(),
                 &receiver,
             )
-            .map_err(|error| {
-                MalformedError::new(format!("sealing the user key failed: {error}"))
-            })?;
+            .map_err(|error| Error::malformed(format!("sealing the user key failed: {error}")))?;
             body.insert("userPrivateKey".to_owned(), json!(base64url(&sealed)));
         }
 
         if admin {
-            let user_key = self.options.user_key().ok_or_else(|| StateError::new(
+            let user_key = self.options.user_key().ok_or_else(|| Error::invalid_state(
                 "Making a device an administrator's takes the user key, which this client does not have",
             ))?;
             let nonce = pending.nonce().ok_or_else(|| {
-                StateError::new("The Director did not say which nonce the device signed")
+                Error::invalid_state("The Director did not say which nonce the device signed")
             })?;
             let mut message = pending.device_id().as_bytes().to_vec();
             message.extend_from_slice(nonce);
@@ -1386,7 +1371,7 @@ impl Client {
             .json::<T>()
             .await
             .map(Some)
-            .map_err(|error| MalformedError::new(error.to_string()).into())
+            .map_err(|error| Error::malformed(error.to_string()))
     }
 
     async fn get_list<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<Vec<T>> {
@@ -1409,7 +1394,7 @@ impl Client {
         response
             .json::<Vec<T>>()
             .await
-            .map_err(|error| MalformedError::new(error.to_string()).into())
+            .map_err(|error| Error::malformed(error.to_string()))
     }
 
     async fn fetch_page<T: serde::de::DeserializeOwned>(
@@ -1428,7 +1413,7 @@ impl Client {
         response
             .json::<PaginatedResult<T>>()
             .await
-            .map_err(|error| MalformedError::new(error.to_string()).into())
+            .map_err(|error| Error::malformed(error.to_string()))
     }
 
     async fn fetch_avatar(&self, path: &str) -> Result<Option<Avatar>> {
@@ -1481,19 +1466,16 @@ impl Client {
         let url = self
             .auth_base_url
             .join(path.trim_start_matches('/'))
-            .map_err(|error| NetworkError::new(error.to_string()))?;
+            .map_err(|error| Error::network(error.to_string()))?;
         let mut request = self.client.request(method, url).bearer_auth(token);
         if let Some(body) = body {
             request = request.json(&body);
         }
-        let response = request
-            .send()
-            .await
-            .map_err(|error| NetworkError::new(error.to_string()))?;
+        let response = request.send().await?;
         if response.status() == StatusCode::UNAUTHORIZED {
             self.clear_token();
             let text = response.text().await.unwrap_or_default();
-            return Err(UnauthorizedError::new(parse_error_message(&text)));
+            return Err(Error::Unauthorized(parse_error_message(&text)));
         }
         self.check_response(response).await
     }
@@ -1501,7 +1483,7 @@ impl Client {
     fn url(&self, path: &str) -> Result<Url> {
         self.base_url
             .join(path.trim_start_matches('/'))
-            .map_err(|e| NetworkError::new(e.to_string()).into())
+            .map_err(|e| Error::network(e.to_string()))
     }
 }
 
@@ -1530,8 +1512,8 @@ fn avatar_content_type(content_type: &str) -> Result<&'static str> {
     {
         "image/png" => Ok("image/png"),
         "image/jpeg" | "image/jpg" => Ok("image/jpeg"),
-        _ => Err(InvalidRequestError::new(
-            "Unsupported avatar type (PNG or JPEG only)",
+        _ => Err(Error::InvalidRequest(
+            "Unsupported avatar type (PNG or JPEG only)".to_owned(),
         )),
     }
 }
@@ -1548,7 +1530,7 @@ fn avatar_content_type_of(file: &Path) -> Result<&'static str> {
     } else if name.ends_with(".jpg") || name.ends_with(".jpeg") {
         Ok("image/jpeg")
     } else {
-        Err(InvalidRequestError::new(format!(
+        Err(Error::InvalidRequest(format!(
             "Unsupported avatar file (.png, .jpg or .jpeg only): {}",
             file.display()
         )))
@@ -1576,24 +1558,17 @@ async fn avatar_from_response(response: reqwest::Response) -> Result<Avatar> {
         .get(reqwest::header::LAST_MODIFIED)
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned);
-    let data = response
-        .bytes()
-        .await
-        .map_err(|error| NetworkError::new(error.to_string()))?
-        .to_vec();
+    let data = response.bytes().await?.to_vec();
     Ok(Avatar::of(content_type, data, e_tag, last_modified))
 }
 
 async fn revision_from_response(response: reqwest::Response) -> Result<i64> {
-    let text = response
-        .text()
-        .await
-        .map_err(|error| NetworkError::new(error.to_string()))?;
+    let text = response.text().await?;
     if text.trim().is_empty() {
         return Ok(-1);
     }
     let value: Value =
-        serde_json::from_str(&text).map_err(|error| MalformedError::new(error.to_string()))?;
+        serde_json::from_str(&text).map_err(|error| Error::malformed(error.to_string()))?;
     Ok(value
         .get("profileRevision")
         .and_then(Value::as_i64)
@@ -1617,17 +1592,17 @@ fn parse_error_message(text: &str) -> String {
 
 fn response_error(status: u16, message: String) -> Error {
     match status {
-        400 => InvalidRequestError::new(message),
-        401 => UnauthorizedError::new(message),
-        403 => ForbiddenError::new(message),
-        404 => NotFoundError::new(message),
-        406 => NotEnabledError::new(status, message),
-        409 => ConflictError::new(message),
-        412 => ProfileChangedError::new(message),
-        428 => PassphraseRequiredError::new(message),
-        429 => RateLimitError::new(message),
-        503 => ServiceBusyError::new(message),
-        _ => ServerError::new(status, message),
+        400 => Error::InvalidRequest(message),
+        401 => Error::Unauthorized(message),
+        403 => Error::Forbidden(message),
+        404 => Error::NotFound(message),
+        406 => Error::NotEnabled { status, message },
+        409 => Error::Conflict(message),
+        412 => Error::ProfileChanged(message),
+        428 => Error::PassphraseRequired(message),
+        429 => Error::RateLimited(message),
+        503 => Error::ServiceBusy(message),
+        _ => Error::Server { status, message },
     }
 }
 
@@ -1647,23 +1622,23 @@ impl Challenge {
         let decode = |name: &str| {
             body.get(name)
                 .and_then(Value::as_str)
-                .ok_or_else(|| MalformedError::new(format!("missing '{name}'")))
+                .ok_or_else(|| Error::malformed(format!("missing '{name}'")))
                 .and_then(|value| {
                     let clean = value.trim_end_matches('=');
                     base64::engine::general_purpose::URL_SAFE_NO_PAD
                         .decode(clean)
-                        .map_err(|error| MalformedError::new(format!("invalid '{name}': {error}")))
+                        .map_err(|error| Error::malformed(format!("invalid '{name}': {error}")))
                 })
         };
         let nonce = decode("nonce")?;
         let nonce = nonce
             .try_into()
-            .map_err(|_| MalformedError::new("'nonce' must contain 32 bytes"))?;
+            .map_err(|_| Error::malformed("'nonce' must contain 32 bytes"))?;
         let unsigned = |name: &str| {
             body.get(name)
                 .and_then(Value::as_u64)
                 .and_then(|value| value.try_into().ok())
-                .ok_or_else(|| MalformedError::new(format!("invalid '{name}'")))
+                .ok_or_else(|| Error::malformed(format!("invalid '{name}'")))
         };
         Ok(Self {
             token: decode("challenge")?,

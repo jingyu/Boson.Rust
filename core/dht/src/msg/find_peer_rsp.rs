@@ -18,13 +18,11 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-use crate::msg::lookup_rsp::{Data, LookupResponse};
-use boson_api::{
-    errors::{Error, ProtocolError, Result},
-    utils,
-    NodeInfo,
-    PeerInfo,
+use crate::{
+    msg::lookup_rsp::{Data, LookupResponse},
+    Error, Result,
 };
+use boson_api::{utils, NodeInfo, PeerInfo};
 use serde::{
     Deserialize, Serialize,
 };
@@ -111,12 +109,12 @@ impl TryFrom<FindPeerResponseRaw> for FindPeerResponse {
 
     fn try_from(s: FindPeerResponseRaw) -> Result<Self> {
         if s.peers.is_empty() && s.nodes4.is_none() && s.nodes6.is_none() {
-            return Err(ProtocolError::new(
+            return Err(Error::protocol(
                 "either \"n4\", \"n6\" or \"p\" must be present",
             ));
         }
         if !s.peers.is_empty() && (s.nodes4.is_some() || s.nodes6.is_some()) {
-            return Err(ProtocolError::new(
+            return Err(Error::protocol(
                 "\"p\" cannot be combined with \"n4\" or \"n6\"",
             ));
         }

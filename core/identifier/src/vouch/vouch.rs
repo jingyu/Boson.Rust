@@ -27,16 +27,12 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use boson_api::{
-    errors::{ArgumentError, Error, Result, SignatureError},
-    signature, utils,
-    CryptoIdentity, Id,
-};
+use boson_api::{signature, utils, CryptoIdentity, Id};
 
 use crate::{
     date::date_opt,
     w3c::VerifiablePresentation as VP,
-    Credential, VouchBuilder,
+    Credential, Error, Result, VouchBuilder,
 };
 
 #[derive(Debug, Clone, Eq, Serialize, Deserialize)]
@@ -187,13 +183,13 @@ impl Vouch {
 
     pub fn validate(&self) -> Result<()> {
         if self.signature.is_empty() {
-            return Err(ArgumentError::new("Vouch signature is empty"));
+            return Err(Error::invalid_signature("Vouch signature is empty"));
         }
 
         if self.is_genuine() {
             Ok(())
         } else {
-            Err(SignatureError::new("Vouch signature is not valid"))
+            Err(Error::invalid_signature("Vouch signature is not valid"))
         }
     }
 
@@ -228,13 +224,11 @@ impl Vouch {
     }
 
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
-        serde_cbor::to_vec(self)
-            .map_err(|error| ArgumentError::new(format!("Failed to encode Vouch: {error}")))
+        Ok(serde_cbor::to_vec(self)?)
     }
 
     pub fn to_pretty_string(&self) -> Result<String> {
-        serde_json::to_string_pretty(self)
-            .map_err(|error| ArgumentError::new(format!("Failed to encode Vouch: {error}")))
+        Ok(serde_json::to_string_pretty(self)?)
     }
 
     pub fn builder(holder: CryptoIdentity) -> VouchBuilder {
@@ -268,8 +262,7 @@ impl TryFrom<&str> for Vouch {
     type Error = Error;
 
     fn try_from(input: &str) -> Result<Self> {
-        serde_json::from_str(input)
-            .map_err(|e| ArgumentError::new(format!("Failed to parse Vouch from string: {}", e)))
+        Ok(serde_json::from_str(input)?)
     }
 }
 
@@ -285,8 +278,7 @@ impl TryFrom<&[u8]> for Vouch {
     type Error = Error;
 
     fn try_from(data: &[u8]) -> Result<Self> {
-        serde_cbor::from_slice(data)
-            .map_err(|e| ArgumentError::new(format!("Failed to parse Vouch from bytes: {}", e)))
+        Ok(serde_cbor::from_slice(data)?)
     }
 }
 

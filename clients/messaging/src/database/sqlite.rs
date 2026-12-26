@@ -40,12 +40,8 @@ use diesel::{
     SqliteConnection,
 };
 
-use boson_api::{
-    errors::StateError,
-    Id,
-    Result,
-    Error,
-};
+use boson_api::Id;
+use crate::{Error, Result};
 use super::{
     dialect::*,
     MessagingStore,
@@ -62,13 +58,13 @@ impl SqliteStore {
 
     fn conn(&mut self) -> Result<&mut SqliteConnection> {
         self.connection.as_mut().ok_or_else(||
-            StateError::new("The sqlite database is not open").into()
+            Error::invalid_state("The sqlite database is not open")
         )
     }
 }
 
 fn db_err(error: impl fmt::Display) -> Error {
-    StateError::new(error.to_string()).into()
+    Error::database(error.to_string())
 }
 
 fn now_ms() -> i64 {
@@ -322,10 +318,9 @@ impl MessagingStore for SqliteStore {
             .map_err(db_err)?
             .user_version;
         if version > 1 {
-            return Err(StateError::new(format!(
+            return Err(Error::database(format!(
                 "Unsupported messaging database schema version: {version}"
-            ))
-            .into());
+            )));
         }
         if version == 0 {
             connection.batch_execute(CREATE_SCHEMA).map_err(db_err)?;

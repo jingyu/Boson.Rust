@@ -23,16 +23,13 @@ use std::collections::HashMap;
 use indexmap::IndexMap;
 use unicode_normalization::UnicodeNormalization;
 
-use boson_api::{
-    errors::ArgumentError,
-    CryptoIdentity, Identity, Result,
-};
+use boson_api::{CryptoIdentity, Identity};
 
 use crate::{
     did_constants as constants,
     proof::{Proof, ProofPurpose, ProofType},
     w3c::{VerifiableCredential, VerifiablePresentation as VP},
-    BosonIdentityObjectBuilder, VerificationMethod,
+    BosonIdentityObjectBuilder, Error, Result, VerificationMethod,
 };
 
 pub struct VerifiablePresentationBuilder {
@@ -80,7 +77,7 @@ impl VerifiablePresentationBuilder {
 
     pub fn with_types(&mut self, credential_type: &str, contexts: Vec<&str>) -> Result<&mut Self> {
         if credential_type.is_empty() {
-            return Err(ArgumentError::new("Credential type cannot be empty"));
+            return Err(Error::invalid_input("Credential type cannot be empty"));
         }
 
         let t = credential_type.nfc().collect::<String>();
@@ -123,11 +120,11 @@ impl VerifiablePresentationBuilder {
         T: serde::Serialize,
     {
         if id.is_empty() {
-            return Err(ArgumentError::new("Credential Id cannot be empty"));
+            return Err(Error::invalid_input("Credential Id cannot be empty"));
         }
 
         if credential_type.is_empty() {
-            return Err(ArgumentError::new("Credential type cannot be empty"));
+            return Err(Error::invalid_input("Credential type cannot be empty"));
         }
 
         let vc = VerifiableCredential::builder(self.holder.clone())
@@ -154,7 +151,7 @@ impl BosonIdentityObjectBuilder for VerifiablePresentationBuilder {
 
     fn build(&self) -> Result<Self::BosonIdentityObject> {
         if self.credentials.is_empty() {
-            return Err(ArgumentError::new("VCs can not empty for VP"));
+            return Err(Error::invalid_input("VCs can not empty for VP"));
         }
 
         let unsigned = VP::unsigned(

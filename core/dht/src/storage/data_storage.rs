@@ -18,8 +18,10 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-use boson_api::{Result, Id, PeerInfo, Value};
+use boson_api::{Id, PeerInfo, Value};
 use std::time::Duration;
+
+use crate::Result;
 
 pub(crate) trait DataStorage: Send {
     fn open(&mut self, path: &str) -> Result<()>;

@@ -26,12 +26,13 @@ use tokio::{
     task,
 };
 use boson_api::{
-    errors::Result,
     BoxHandler,
     BoxTimerClient as TimerClient,
     BoxTimerCmd as TimerCmd,
     BoxTimerManager as TimerManager,
 };
+
+use crate::Result;
 
 pub(crate) type TimerId = u64;
 
@@ -57,7 +58,7 @@ impl VerticleClient {
         interval: Option<u64>,
         cb: BoxHandler<()>,
     ) -> Result<TimerId> {
-        self.timerc.add_timer(delay, interval, cb)
+        Ok(self.timerc.add_timer(delay, interval, cb)?)
     }
 
     pub(crate) async fn stop(&self) -> Result<()> {

@@ -24,13 +24,9 @@ use serde::Serialize;
 use serde_json::Value;
 use unicode_normalization::UnicodeNormalization;
 
-use boson_api::{
-    as_secs,
-    errors::{ArgumentError, StateError},
-    CryptoIdentity, Id, Result,
-};
+use boson_api::{as_secs, CryptoIdentity, Id};
 
-use crate::{did_constants, DIDUrl};
+use crate::{did_constants, DIDUrl, Error, Result};
 
 pub(crate) trait BosonIdentityObjectBuilder {
     type BosonIdentityObject;
@@ -54,24 +50,22 @@ pub(crate) trait BosonIdentityObjectBuilder {
     /// Rejects `null`, floating-point numbers, integers outside signed 64-bit range, and any
     /// value that cannot serialize to JSON.
     fn normalize_value<T: Serialize>(value: &T) -> Result<Value> {
-        let json = serde_json::to_value(value).map_err(|error| {
-            ArgumentError::new(format!("Failed to serialize claim/property value: {error}"))
-        })?;
+        let json = serde_json::to_value(value)?;
         Self::normalize_json_value(json)
     }
 
     fn normalize_json_value(value: Value) -> Result<Value> {
         match value {
-            Value::Null => Err(ArgumentError::new("Claim/property value must not be null")),
+            Value::Null => Err(Error::invalid_input("Claim/property value must not be null")),
             Value::Bool(b) => Ok(Value::Bool(b)),
             Value::Number(n) => {
                 if n.is_f64() {
-                    return Err(ArgumentError::new(
+                    return Err(Error::invalid_input(
                         "Claim/property value must not be a floating-point number",
                     ));
                 }
                 if n.as_i64().is_none() {
-                    return Err(ArgumentError::new(
+                    return Err(Error::invalid_input(
                         "Claim/property integer value out of signed 64-bit range",
                     ));
                 }
@@ -99,7 +93,7 @@ pub(crate) trait BosonIdentityObjectBuilder {
     /// subject and include a fragment, matching the Java builder base class.
     fn normalize_subject_id(subject: &Id, id: &str) -> Result<DIDUrl> {
         if id.is_empty() {
-            return Err(StateError::new("id must not be empty"));
+            return Err(Error::invalid_state("id must not be empty"));
         }
         let id = Self::normalize_str(id);
         if !id.starts_with(did_constants::DID_SUFFIXED_SCHEME) {
@@ -108,12 +102,12 @@ pub(crate) trait BosonIdentityObjectBuilder {
 
         let url = DIDUrl::parse(&id)?;
         if url.id() != Some(subject) {
-            return Err(StateError::new(format!(
+            return Err(Error::invalid_state(format!(
                 "id DID URL subject part must be did:boson:{subject}: {id}"
             )));
         }
         if url.fragment().is_none() {
-            return Err(StateError::new(format!(
+            return Err(Error::invalid_state(format!(
                 "id DID URL must include a fragment: {id}"
             )));
         }

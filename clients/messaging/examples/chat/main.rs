@@ -29,7 +29,6 @@ use std::{
 };
 use boson::{
     core::logger,
-    errors::Result,
     Id,
     messaging::{
         channel::Channel,
@@ -43,6 +42,7 @@ use boson::{
         MessageListener,
         Options as MessagingOptions,
         OptionsBuilder as MessagingOptionsBuilder,
+        Result,
         SessionInfo,
         SessionListener,
     },

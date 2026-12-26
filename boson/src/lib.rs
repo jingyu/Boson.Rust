@@ -53,11 +53,11 @@ pub use boson_messaging_client as messaging;
 
 // Common API types are available at the facade root.
 pub use boson_api::{
+    api_error::{self, ApiError, ApiResult},
     connection_status::{self, ConnectionStatus},
     connection_status_listener::{self, ConnectionStatusListener, ListenerRegistration},
     crypto_identity::{self, CryptoIdentity},
     cryptobox::{self, CryptoBox},
-    errors::{self, Error, Result},
     id::{self, Id, DID_PREFIX},
     identity::{self, Identity},
     lookup_option::{self, LookupOption},
@@ -83,7 +83,7 @@ pub use boson_identifier as did;
 pub use boson_identifier::{
     cached_resolver, card, card_builder, credential, credential_builder, dht_registry,
     dht_resolver, didurl, filesystem_resolution_cache, proof, registry, resolution_cache,
-    resolution_errors, resolver, verification_method, vouch, vouch_builder, w3c,
+    resolver, verification_method, vouch, vouch_builder, w3c,
 };
 
 #[cfg(feature = "dht")]

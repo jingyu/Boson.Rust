@@ -28,14 +28,9 @@ use serde::{
     Deserialize, Deserializer, Serialize, Serializer,
 };
 
-use boson_api::{
-    errors::ArgumentError,
-    utils,
-    Id,
-    Result,
-};
+use boson_api::{utils, Id};
 
-use super::{did_constants, DIDUrl};
+use super::{did_constants, DIDUrl, Error, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum VerificationMethodType {
@@ -152,7 +147,7 @@ impl VerificationMethod {
         match self {
             VerificationMethod::Reference(r) => r.update_reference(entity),
             VerificationMethod::Entity(_) => {
-                Err(ArgumentError::new("Cannot update Entity with Reference"))
+                Err(Error::invalid_input("Cannot update Entity with Reference"))
             }
         }
     }
@@ -384,13 +379,15 @@ impl Reference {
 
     pub(crate) fn update_reference(&mut self, entity: Entity) -> Result<()> {
         if entity.is_reference() {
-            return Err(ArgumentError::new(
+            return Err(Error::invalid_input(
                 "Cannot update Reference with another Reference",
             ));
         }
 
         if entity.id != self.id {
-            return Err(ArgumentError::new("Entity ID does not match Reference ID"));
+            return Err(Error::invalid_input(
+                "Entity ID does not match Reference ID",
+            ));
         }
         self.entity = Some(entity);
         Ok(())

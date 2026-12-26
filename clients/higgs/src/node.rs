@@ -25,7 +25,7 @@ use std::{
 };
 
 use boson_api::{
-    BoxFuture, ConnectionStatusListener, CryptoContext, CryptoIdentity, Id, Identity,
+    ApiResult, BoxFuture, ConnectionStatusListener, CryptoContext, CryptoIdentity, Id, Identity,
     ListenerRegistration, LookupOption, Node, NodeInfo, NodeResult, PeerInfo, Subscription,
     SubscriptionListener, Value, signature::KeyPair,
 };
@@ -411,19 +411,19 @@ impl Identity for HiggsNode {
         self.device.id()
     }
 
-    fn sign(&self, data: &[u8]) -> boson_api::Result<Vec<u8>> {
+    fn sign(&self, data: &[u8]) -> ApiResult<Vec<u8>> {
         self.device.sign(data)
     }
 
-    fn sign_into(&self, data: &[u8], signature: &mut [u8]) -> boson_api::Result<usize> {
+    fn sign_into(&self, data: &[u8], signature: &mut [u8]) -> ApiResult<usize> {
         self.device.sign_into(data, signature)
     }
 
-    fn verify(&self, data: &[u8], signature: &[u8]) -> boson_api::Result<bool> {
+    fn verify(&self, data: &[u8], signature: &[u8]) -> ApiResult<bool> {
         self.device.verify(data, signature)
     }
 
-    fn encrypt(&self, receiver: &Id, data: &[u8]) -> boson_api::Result<Vec<u8>> {
+    fn encrypt(&self, receiver: &Id, data: &[u8]) -> ApiResult<Vec<u8>> {
         self.device.encrypt(receiver, data)
     }
 
@@ -432,15 +432,15 @@ impl Identity for HiggsNode {
         receiver: &Id,
         data: &[u8],
         cipher: &mut [u8],
-    ) -> boson_api::Result<usize> {
+    ) -> ApiResult<usize> {
         self.device.encrypt_into(receiver, data, cipher)
     }
 
-    fn decrypt(&self, sender: &Id, data: &[u8]) -> boson_api::Result<Vec<u8>> {
+    fn decrypt(&self, sender: &Id, data: &[u8]) -> ApiResult<Vec<u8>> {
         self.device.decrypt(sender, data)
     }
 
-    fn decrypt_into(&self, sender: &Id, data: &[u8], plain: &mut [u8]) -> boson_api::Result<usize> {
+    fn decrypt_into(&self, sender: &Id, data: &[u8], plain: &mut [u8]) -> ApiResult<usize> {
         self.device.decrypt_into(sender, data, plain)
     }
 
@@ -449,7 +449,7 @@ impl Identity for HiggsNode {
         receiver: &Id,
         nonce: &[u8],
         data: &[u8],
-    ) -> boson_api::Result<Vec<u8>> {
+    ) -> ApiResult<Vec<u8>> {
         self.device.encrypt_with_nonce(receiver, nonce, data)
     }
 
@@ -458,7 +458,7 @@ impl Identity for HiggsNode {
         sender: &Id,
         nonce: &[u8],
         data: &[u8],
-    ) -> boson_api::Result<Vec<u8>> {
+    ) -> ApiResult<Vec<u8>> {
         self.device.decrypt_with_nonce(sender, nonce, data)
     }
 
@@ -468,7 +468,7 @@ impl Identity for HiggsNode {
         nonce: &[u8],
         data: &[u8],
         cipher: &mut [u8],
-    ) -> boson_api::Result<usize> {
+    ) -> ApiResult<usize> {
         self.device
             .encrypt_with_nonce_into(receiver, nonce, data, cipher)
     }
@@ -479,12 +479,12 @@ impl Identity for HiggsNode {
         nonce: &[u8],
         data: &[u8],
         plain: &mut [u8],
-    ) -> boson_api::Result<usize> {
+    ) -> ApiResult<usize> {
         self.device
             .decrypt_with_nonce_into(sender, nonce, data, plain)
     }
 
-    fn create_crypto_context(&self, id: &Id) -> boson_api::Result<CryptoContext> {
+    fn create_crypto_context(&self, id: &Id) -> ApiResult<CryptoContext> {
         self.device.create_crypto_context(id)
     }
 }

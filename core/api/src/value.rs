@@ -25,13 +25,8 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     cryptobox::{self, Nonce},
-    errors::{ArgumentError, Error, StateError},
     signature::{self, KeyPair, PrivateKey},
-    utils,
-    CryptoIdentity,
-    Id,
-    Identity,
-    Result,
+    utils, ApiError, ApiResult, CryptoIdentity, Id, Identity,
 };
 
 #[derive(Clone)]
@@ -44,9 +39,9 @@ impl<'a> ImmutableBuilder<'a> {
         Self { data }
     }
 
-    pub fn build(&self) -> Result<Value> {
+    pub fn build(&self) -> ApiResult<Value> {
         if self.data.is_empty() {
-            return Err(ArgumentError::new("Value data cannot be empty"));
+            return Err(ApiError::invalid_input("Value data cannot be empty"));
         }
         Ok(Value::new(self))
     }
@@ -86,9 +81,9 @@ impl<'a> SignedBuilder<'a> {
         self
     }
 
-    pub fn build(&self) -> Result<Value> {
+    pub fn build(&self) -> ApiResult<Value> {
         if self.data.is_empty() {
-            return Err(ArgumentError::new("Value data cannot be empty"));
+            return Err(ApiError::invalid_input("Value data cannot be empty"));
         }
         Value::signed(self)
     }
@@ -130,9 +125,9 @@ impl<'a> EncryptedBuilder<'a> {
         self
     }
 
-    pub fn build(&self) -> Result<Value> {
+    pub fn build(&self) -> ApiResult<Value> {
         if self.data.is_empty() {
-            return Err(ArgumentError::new("Value data cannot be empty"));
+            return Err(ApiError::invalid_input("Value data cannot be empty"));
         }
         Value::encrypted(self)
     }
@@ -171,7 +166,7 @@ impl Value {
         }
     }
 
-    fn signed(b: &SignedBuilder) -> Result<Value> {
+    fn signed(b: &SignedBuilder) -> ApiResult<Value> {
         assert!(!b.data.is_empty());
 
         let owned_kp;
@@ -201,7 +196,7 @@ impl Value {
         Ok(value)
     }
 
-    fn encrypted(b: &EncryptedBuilder) -> Result<Value> {
+    fn encrypted(b: &EncryptedBuilder) -> ApiResult<Value> {
         assert!(!b.data.is_empty());
 
         let owned_kp;
@@ -375,28 +370,28 @@ impl Value {
     }
 
     /// Decrypts an encrypted value for its intended recipient.
-    pub fn decrypt_data(&self, recipient: &CryptoIdentity) -> Result<Vec<u8>> {
+    pub fn decrypt_data(&self, recipient: &CryptoIdentity) -> ApiResult<Vec<u8>> {
         let Some(pk) = self.pk.as_ref() else {
-            return Err(StateError::new("Cannot decrypt: value is immutable"));
+            return Err(ApiError::invalid_state("Cannot decrypt: value is immutable"));
         };
         let Some(expected) = self.recipient.as_ref() else {
-            return Err(StateError::new("Cannot decrypt: value is not encrypted"));
+            return Err(ApiError::invalid_state("Cannot decrypt: value is not encrypted"));
         };
         if recipient.id() != expected {
-            return Err(ArgumentError::new(
+            return Err(ApiError::invalid_input(
                 "Recipient identity does not match value recipient",
             ));
         }
         if !self.is_valid() {
-            return Err(ArgumentError::new("Cannot decrypt: value failed validation"));
+            return Err(ApiError::invalid_state("Cannot decrypt: value failed validation"));
         }
 
         let nonce = self
             .nonce
             .as_ref()
-            .ok_or_else(|| ArgumentError::new("Cannot decrypt: value has no nonce"))?;
+            .ok_or_else(|| ApiError::invalid_state("Cannot decrypt: value has no nonce"))?;
         if self.data.len() < cryptobox::CryptoBox::MAC_BYTES {
-            return Err(ArgumentError::new("Cannot decrypt: ciphertext is too short"));
+            return Err(ApiError::Crypto(boson_crypto::Error::DecryptionFailed));
         }
         Ok(cryptobox::decrypt(
             &self.data,
@@ -541,22 +536,22 @@ impl From<Value> for SerdeValue {
 }
 
 impl TryFrom<SerdeValue> for Value {
-    type Error = Error;
+    type Error = ApiError;
 
     fn try_from(v: SerdeValue) -> StdResult<Self, Self::Error> {
         if v.data.is_empty() {
-            return Err(ArgumentError::new("value data cannot be empty"));
+            return Err(ApiError::invalid_input("value data cannot be empty"));
         }
 
         let mutable = v.pk.is_some();
         if mutable && v.sig.is_none() {
-            return Err(ArgumentError::new("mutable value requires a signature"));
+            return Err(ApiError::invalid_signature("mutable value requires a signature"));
         }
         if v.recipient.is_some() && !mutable {
-            return Err(ArgumentError::new("encrypted value requires a public key"));
+            return Err(ApiError::invalid_input("encrypted value requires a public key"));
         }
         if v.recipient.is_some() != v.nonce.is_some() {
-            return Err(ArgumentError::new(
+            return Err(ApiError::invalid_input(
                 "encrypted value requires a nonce, plain value must not carry one",
             ));
         }

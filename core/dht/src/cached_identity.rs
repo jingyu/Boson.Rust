@@ -22,9 +22,8 @@ use moka::sync::Cache;
 use std::sync::{Arc, Mutex};
 
 use boson_api::{
-    {CryptoContext, CryptoIdentity, Result},
-    errors::CryptoError,
-    Id, Identity,
+    cryptobox::{self, CryptoBox},
+    ApiError, ApiResult, CryptoContext, CryptoIdentity, Id, Identity,
 };
 
 const CONTEXT_CACHE_CAPACITY: u64 = 10;
@@ -49,14 +48,15 @@ impl CachedIdentity {
     }
 
     /// Fails when `key` is not a usable public key, as an id from the network may not be.
-    pub(crate) fn context(&self, key: &Id) -> Result<Arc<Mutex<CryptoContext>>> {
+    pub(crate) fn context(&self, key: &Id) -> ApiResult<Arc<Mutex<CryptoContext>>> {
         self.cache
-            .try_get_with(key.clone(), || {
-                CryptoContext::from_private_key(key.clone(), self.identity.encryption_key().private_key())
-                    .map(|context| Arc::new(Mutex::new(context)))
-                    .map_err(|e| e.to_string())
+            .try_get_with(*key, || {
+                let pk = cryptobox::PublicKey::try_from(&key.to_signature_key())?;
+                let cbox =
+                    CryptoBox::try_from((&pk, self.identity.encryption_key().private_key()))?;
+                Ok::<_, boson_crypto::Error>(Arc::new(Mutex::new(CryptoContext::new(*key, cbox))))
             })
-            .map_err(|e| CryptoError::new(e.to_string()))
+            .map_err(|e| ApiError::Crypto(*e))
     }
 
     pub(crate) fn identity(&self) -> Arc<CryptoIdentity> {
@@ -69,31 +69,31 @@ impl Identity for CachedIdentity {
         &self.id
     }
 
-    fn sign(&self, data: &[u8]) -> Result<Vec<u8>> {
+    fn sign(&self, data: &[u8]) -> ApiResult<Vec<u8>> {
         self.identity.sign(data)
     }
 
-    fn sign_into(&self, data: &[u8], signature: &mut [u8]) -> Result<usize> {
+    fn sign_into(&self, data: &[u8], signature: &mut [u8]) -> ApiResult<usize> {
         self.identity.sign_into(data, signature)
     }
 
-    fn verify(&self, data: &[u8], signature: &[u8]) -> Result<bool> {
+    fn verify(&self, data: &[u8], signature: &[u8]) -> ApiResult<bool> {
         self.identity.verify(data, signature)
     }
 
-    fn encrypt(&self, receiver: &Id, plain: &[u8]) -> Result<Vec<u8>> {
+    fn encrypt(&self, receiver: &Id, plain: &[u8]) -> ApiResult<Vec<u8>> {
         self.context(receiver)?.lock().unwrap().encrypt(plain)
     }
 
-    fn encrypt_into(&self, receiver: &Id, data: &[u8], cipher: &mut [u8]) -> Result<usize> {
+    fn encrypt_into(&self, receiver: &Id, data: &[u8], cipher: &mut [u8]) -> ApiResult<usize> {
         self.context(receiver)?.lock().unwrap().encrypt_into(data, cipher)
     }
 
-    fn decrypt(&self, sender: &Id, cipher: &[u8]) -> Result<Vec<u8>> {
+    fn decrypt(&self, sender: &Id, cipher: &[u8]) -> ApiResult<Vec<u8>> {
         self.context(sender)?.lock().unwrap().decrypt(cipher)
     }
 
-    fn decrypt_into(&self, sender: &Id, data: &[u8], plain: &mut [u8]) -> Result<usize> {
+    fn decrypt_into(&self, sender: &Id, data: &[u8], plain: &mut [u8]) -> ApiResult<usize> {
         self.context(sender)?.lock().unwrap().decrypt_into(data, plain)
     }
 
@@ -102,7 +102,7 @@ impl Identity for CachedIdentity {
         receiver: &Id,
         nonce: &[u8],
         data: &[u8],
-    ) -> Result<Vec<u8>> {
+    ) -> ApiResult<Vec<u8>> {
         self.identity.encrypt_with_nonce(receiver, nonce, data)
     }
 
@@ -111,7 +111,7 @@ impl Identity for CachedIdentity {
         sender: &Id,
         nonce: &[u8],
         data: &[u8],
-    ) -> Result<Vec<u8>> {
+    ) -> ApiResult<Vec<u8>> {
         self.identity.decrypt_with_nonce(sender, nonce, data)
     }
 
@@ -121,7 +121,7 @@ impl Identity for CachedIdentity {
         nonce: &[u8],
         data: &[u8],
         cipher: &mut [u8],
-    ) -> Result<usize> {
+    ) -> ApiResult<usize> {
         self.identity.encrypt_with_nonce_into(receiver, nonce, data, cipher)
     }
 
@@ -131,11 +131,11 @@ impl Identity for CachedIdentity {
         nonce: &[u8],
         data: &[u8],
         plain: &mut [u8],
-    ) -> Result<usize> {
+    ) -> ApiResult<usize> {
         self.identity.decrypt_with_nonce_into(sender, nonce, data, plain)
     }
 
-    fn create_crypto_context(&self, id: &Id) -> Result<CryptoContext> {
+    fn create_crypto_context(&self, id: &Id) -> ApiResult<CryptoContext> {
         self.identity.create_crypto_context(id)
     }
 }

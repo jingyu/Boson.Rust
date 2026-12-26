@@ -28,12 +28,11 @@ use std::{
 use log::debug;
 
 use boson_api::{
-    errors::StateError,
     Id,
     Promise,
     PromiseFuture,
-    Result,
 };
+use crate::{Error, Result};
 use super::{
     method::Method,
     response::{Value, RpcResponse},
@@ -42,7 +41,7 @@ use super::{
 struct PendingCall {
     method: Method,
     recipient: Id,
-    promise: Promise<Value>,
+    promise: Promise<Value, Error>,
 }
 
 #[derive(Default)]
@@ -53,7 +52,7 @@ pub(crate) struct Calls {
 pub(crate) struct CallFuture<'a> {
     calls: &'a Calls,
     id: i64,
-    future: PromiseFuture<Value>,
+    future: PromiseFuture<Value, Error>,
 }
 
 impl Future for CallFuture<'_> {
@@ -78,7 +77,7 @@ impl Calls {
         recipient: Id,
     ) -> Result<CallFuture<'_>> {
         if id < 0 || self.pending.borrow().contains_key(&id) {
-            return Err(StateError::new("Invalid or duplicate pending RPC ID"));
+            return Err(Error::invalid_state("Invalid or duplicate pending RPC ID"));
         }
         let (promise, future) = Promise::pair();
         self.pending.borrow_mut().insert(
@@ -102,12 +101,12 @@ impl Calls {
             return Ok(());
         };
         if &call.recipient != from {
-            return Err(StateError::new(
+            return Err(Error::invalid_state(
                 "RPC response sender does not match request recipient",
             ));
         }
         if call.method != method {
-            return Err(StateError::new(format!(
+            return Err(Error::invalid_state(format!(
                 "RPC response method '{:?}' does not match '{:?}'",
                 method, call.method
             )))
@@ -119,7 +118,7 @@ impl Calls {
     pub(crate) fn clear(&self, reason: &str) {
         for (_, call) in self.pending.take() {
             call.promise.complete(
-                Err(StateError::new(reason.to_string()).into())
+                Err(Error::invalid_state(reason.to_string()))
             );
         }
     }

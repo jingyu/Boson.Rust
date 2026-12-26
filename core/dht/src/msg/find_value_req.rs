@@ -24,11 +24,8 @@ use super::lookup_req::{
     WANT4_MASK,
     WANT6_MASK
 };
-use boson_api::{
-    errors::{Error, Result},
-    utils,
-    Id,
-};
+use crate::{Error, Result};
+use boson_api::{utils, Id};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 

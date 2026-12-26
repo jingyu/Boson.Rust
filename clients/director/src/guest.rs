@@ -32,19 +32,15 @@ use sha2::{Digest, Sha256};
 use url::Url;
 
 use boson_api::{
-    cryptobox,
-    errors::{ArgumentError, Error, MalformedError, NetworkError, Result, StateError},
-    random_array,
+    cryptobox, random_array,
     signature::{KeyPair as SignKeyPair, PrivateKey as SignPrivateKey},
     Id,
 };
 
 use crate::{
-    base64url, AuthProvider, Client, ConflictError, DeviceApproval, DeviceRegistration,
-    EnrollmentCode, GuestOptions, InvalidRequestError, NodeStatus, NotEnabledError, NotFoundError,
-    PairingCode, PassphraseRequiredError, PendingEnrollment, PendingSignIn, Plan, RateLimitError,
-    RegistrationDeniedError, RegistrationExpiredError, RegistrationOptions, ServerError,
-    ServiceBusyError, UnauthorizedError,
+    base64url, AuthProvider, Client, DeviceApproval, DeviceRegistration, EnrollmentCode, Error,
+    GuestOptions, NodeStatus, PairingCode, PendingEnrollment, PendingSignIn, Plan,
+    RegistrationOptions, Result,
 };
 
 const API_PREFIX: &str = "api/v1";
@@ -88,12 +84,10 @@ impl GuestClient {
             builder = builder.danger_accept_invalid_certs(true);
         } else if let Some(node_id) = options.node_id() {
             let tls = boson_http::tls::client_config(node_id)
-                .map_err(|error| NetworkError::new(format!("TLS setup failed: {error}")))?;
+                .map_err(|error| Error::network(format!("TLS setup failed: {error}")))?;
             builder = builder.tls_backend_preconfigured(tls);
         }
-        let client = builder
-            .build()
-            .map_err(|error| NetworkError::new(error.to_string()))?;
+        let client = builder.build()?;
 
         Ok(Self {
             client,
@@ -147,9 +141,9 @@ impl GuestClient {
         let id = body
             .get("id")
             .and_then(Value::as_str)
-            .ok_or_else(|| MalformedError::new("missing 'id'"))?;
+            .ok_or_else(|| Error::malformed("missing 'id'"))?;
         id.parse::<Id>()
-            .map_err(|error| MalformedError::new(format!("error parsing node id {error}")).into())
+            .map_err(|error| Error::malformed(format!("error parsing node id {error}")))
     }
 
     pub async fn get_node_status(&self) -> Result<NodeStatus> {
@@ -188,12 +182,15 @@ impl GuestClient {
     ) -> Result<String> {
         let provider_id = provider_id.trim();
         if provider_id.is_empty() {
-            return Err(ArgumentError::new("providerId cannot be empty").into());
+            return Err(Error::invalid_input("providerId cannot be empty"));
         }
-        let mut url = self.base_url.join(&format!(
-            "auth/oauth/{}/authorize",
-            percent_encode_path(provider_id)
-        ))?;
+        let mut url = self
+            .base_url
+            .join(&format!(
+                "auth/oauth/{}/authorize",
+                percent_encode_path(provider_id)
+            ))
+            .map_err(|error| Error::network(error.to_string()))?;
         {
             let mut query = url.query_pairs_mut();
             query.append_pair("redirect_uri", redirect_uri);
@@ -217,7 +214,7 @@ impl GuestClient {
             .get("grant")
             .and_then(Value::as_str)
             .map(str::to_owned)
-            .ok_or_else(|| MalformedError::new("recovery response is missing 'grant'").into())
+            .ok_or_else(|| Error::malformed("recovery response is missing 'grant'"))
     }
 
     pub async fn reset_passphrase(&self, grant: &str, new_passphrase: &str) -> Result<()> {
@@ -251,7 +248,9 @@ impl GuestClient {
     ) -> Result<DeviceRegistration> {
         self.check_open()?;
         if device_name.trim().is_empty() || app.trim().is_empty() {
-            return Err(ArgumentError::new("Device name and app name cannot be empty").into());
+            return Err(Error::invalid_input(
+                "Device name and app name cannot be empty",
+            ));
         }
         let device_id = Id::from(device_key.public_key());
         let nonce = random_array::<NONCE_SIZE>();
@@ -273,9 +272,7 @@ impl GuestClient {
         let registration_id = value
             .get("registrationId")
             .and_then(Value::as_str)
-            .ok_or_else(|| {
-                MalformedError::new("registration response is missing 'registrationId'")
-            })?
+            .ok_or_else(|| Error::malformed("registration response is missing 'registrationId'"))?
             .to_owned();
         let sealing_key = cryptobox::KeyPair::random();
         let pairing_code = PairingCode::new(
@@ -311,20 +308,19 @@ impl GuestClient {
                 "sig": base64url(&signature),
             }))
             .send()
-            .await
-            .map_err(network_error)?;
+            .await?;
         let value: Value = self.response_json(response).await?;
         let user_id = value
             .get("userId")
             .and_then(Value::as_str)
-            .ok_or_else(|| MalformedError::new("registration response is missing 'userId'"))?
+            .ok_or_else(|| Error::malformed("registration response is missing 'userId'"))?
             .parse::<Id>()
-            .map_err(|error| MalformedError::new(format!("invalid userId: {error}")))?;
+            .map_err(|error| Error::malformed(format!("invalid userId: {error}")))?;
 
         let user_key = match value.get("userPrivateKey").and_then(Value::as_str) {
             Some(sealed_text) => {
                 let sealed = decode_b64_any(sealed_text).map_err(|error| {
-                    MalformedError::new(format!("invalid sealed user key: {error}"))
+                    Error::malformed(format!("invalid sealed user key: {error}"))
                 })?;
                 let plain = cryptobox::CryptoBox::decrypt_sealed(
                     &sealed,
@@ -332,17 +328,16 @@ impl GuestClient {
                     registration.sealing_key().private_key(),
                 )
                 .map_err(|error| {
-                    MalformedError::new(format!("could not open the sealed user key: {error}"))
+                    Error::malformed(format!("could not open the sealed user key: {error}"))
                 })?;
                 let private = SignPrivateKey::try_from(plain.as_slice()).map_err(|error| {
-                    MalformedError::new(format!("the approved user key is invalid: {error}"))
+                    Error::malformed(format!("the approved user key is invalid: {error}"))
                 })?;
                 let approved = SignKeyPair::from(private);
                 if Id::from(approved.public_key()) != user_id {
-                    return Err(MalformedError::new(
+                    return Err(Error::malformed(
                         "The approved user key does not match the user id",
-                    )
-                    .into());
+                    ));
                 }
                 Some(approved)
             }
@@ -354,7 +349,7 @@ impl GuestClient {
     pub async fn request_sign_in(&self, app: &str) -> Result<PendingSignIn> {
         self.check_open()?;
         if app.trim().is_empty() {
-            return Err(ArgumentError::new("app cannot be empty").into());
+            return Err(Error::invalid_input("app cannot be empty"));
         }
         let secret = random_array::<NONCE_SIZE>();
         let secret_hash = Sha256::digest(secret);
@@ -371,13 +366,13 @@ impl GuestClient {
         let request_id = value
             .get("requestId")
             .and_then(Value::as_str)
-            .ok_or_else(|| MalformedError::new("sign-in response is missing 'requestId'"))?
+            .ok_or_else(|| Error::malformed("sign-in response is missing 'requestId'"))?
             .to_owned();
         let number = value
             .get("number")
             .and_then(Value::as_u64)
             .and_then(|number| number.try_into().ok())
-            .ok_or_else(|| MalformedError::new("sign-in response is missing 'number'"))?;
+            .ok_or_else(|| Error::malformed("sign-in response is missing 'number'"))?;
         Ok(PendingSignIn::new(request_id, number, secret.to_vec()))
     }
 
@@ -394,7 +389,7 @@ impl GuestClient {
             .get("token")
             .and_then(Value::as_str)
             .map(str::to_owned)
-            .ok_or_else(|| MalformedError::new("sign-in response is missing 'token'").into())
+            .ok_or_else(|| Error::malformed("sign-in response is missing 'token'"))
     }
 
     pub async fn claim_enrollment(
@@ -409,7 +404,9 @@ impl GuestClient {
         let user_id = Id::from(user_key.public_key());
         let device_id = Id::from(device_key.public_key());
         if user_key.public_key().as_bytes() == device_key.public_key().as_bytes() {
-            return Err(ArgumentError::new("The device key must not be the user key").into());
+            return Err(Error::invalid_input(
+                "The device key must not be the user key",
+            ));
         }
         let nonce = random_array::<NONCE_SIZE>();
         let user_signature = user_key
@@ -437,7 +434,7 @@ impl GuestClient {
             .get("number")
             .and_then(Value::as_u64)
             .and_then(|number| number.try_into().ok())
-            .ok_or_else(|| MalformedError::new("enrollment response is missing 'number'"))?;
+            .ok_or_else(|| Error::malformed("enrollment response is missing 'number'"))?;
         let expires_in = value
             .get("expiresIn")
             .and_then(Value::as_i64)
@@ -469,24 +466,24 @@ impl GuestClient {
             match value.state.as_str() {
                 "approved" => return Ok(()),
                 "denied" => {
-                    return Err(
-                        RegistrationDeniedError::new("The enrollment request was denied").into(),
-                    )
+                    return Err(Error::RegistrationDenied(
+                        "The enrollment request was denied".to_owned(),
+                    ))
                 }
                 "expired" => {
-                    return Err(
-                        RegistrationExpiredError::new("The enrollment request expired").into(),
-                    )
+                    return Err(Error::RegistrationExpired(
+                        "The enrollment request expired".to_owned(),
+                    ))
                 }
                 "claimed" => continue,
                 other => {
-                    return Err(
-                        MalformedError::new(format!("unknown enrollment state '{other}'")).into(),
-                    );
+                    return Err(Error::malformed(format!(
+                        "unknown enrollment state '{other}'"
+                    )));
                 }
             }
         }
-        Err(StateError::new("The enrollment request is still waiting").into())
+        Err(Error::invalid_state("The enrollment request is still waiting"))
     }
 
     async fn get_json<T: serde::de::DeserializeOwned>(
@@ -511,7 +508,7 @@ impl GuestClient {
                 pairs.append_pair(key, value);
             }
         }
-        let response = self.client.get(url).send().await.map_err(network_error)?;
+        let response = self.client.get(url).send().await?;
         self.response_json(response).await
     }
 
@@ -522,13 +519,7 @@ impl GuestClient {
         body: Value,
     ) -> Result<T> {
         let url = self.url_path(scope, segments)?;
-        let response = self
-            .client
-            .post(url)
-            .json(&body)
-            .send()
-            .await
-            .map_err(network_error)?;
+        let response = self.client.post(url).json(&body).send().await?;
         self.response_json(response).await
     }
 
@@ -543,12 +534,12 @@ impl GuestClient {
         }
         if status == StatusCode::NO_CONTENT {
             return serde_json::from_value(Value::Null)
-                .map_err(|error| MalformedError::new(error.to_string()).into());
+                .map_err(|error| Error::malformed(error.to_string()));
         }
         response
             .json::<T>()
             .await
-            .map_err(|error| MalformedError::new(error.to_string()).into())
+            .map_err(|error| Error::malformed(error.to_string()))
     }
 
     fn url_path(&self, scope: &str, segments: &[&str]) -> Result<Url> {
@@ -559,12 +550,12 @@ impl GuestClient {
         }
         self.base_url
             .join(&path)
-            .map_err(|error| NetworkError::new(error.to_string()).into())
+            .map_err(|error| Error::network(error.to_string()))
     }
 
     fn check_open(&self) -> Result<()> {
         if self.is_closed() {
-            Err(StateError::new("Guest client is closed").into())
+            Err(Error::invalid_state("Guest client is closed"))
         } else {
             Ok(())
         }
@@ -582,18 +573,24 @@ struct EnrollmentStatus {
 fn guest_response_error(status: StatusCode, text: &str) -> Error {
     let message = parse_error_message(text);
     match status.as_u16() {
-        400 => InvalidRequestError::new(message),
-        401 => UnauthorizedError::new(message),
-        403 => crate::ForbiddenError::new(message),
-        404 => NotFoundError::new(message),
-        406 | 501 => NotEnabledError::new(status.as_u16(), message),
-        408 => RegistrationExpiredError::new(message),
-        409 | 410 => ConflictError::new(message),
-        412 => RegistrationDeniedError::new(message),
-        428 => PassphraseRequiredError::new(message),
-        429 => RateLimitError::new(message),
-        503 => ServiceBusyError::new(message),
-        _ => ServerError::new(status.as_u16(), message),
+        400 => Error::InvalidRequest(message),
+        401 => Error::Unauthorized(message),
+        403 => Error::Forbidden(message),
+        404 => Error::NotFound(message),
+        406 | 501 => Error::NotEnabled {
+            status: status.as_u16(),
+            message,
+        },
+        408 => Error::RegistrationExpired(message),
+        409 | 410 => Error::Conflict(message),
+        412 => Error::RegistrationDenied(message),
+        428 => Error::PassphraseRequired(message),
+        429 => Error::RateLimited(message),
+        503 => Error::ServiceBusy(message),
+        _ => Error::Server {
+            status: status.as_u16(),
+            message,
+        },
     }
 }
 
@@ -613,10 +610,6 @@ fn parse_error_message(text: &str) -> String {
         return message.to_owned();
     }
     trimmed.to_owned()
-}
-
-fn network_error(error: reqwest::Error) -> Error {
-    NetworkError::new(error.to_string()).into()
 }
 
 fn base64_standard(bytes: &[u8]) -> String {
@@ -639,7 +632,7 @@ fn decode_b64_any(value: &str) -> Result<Vec<u8>> {
     if let Ok(bytes) = URL_SAFE_NO_PAD.decode(value) {
         return Ok(bytes);
     }
-    Err(ArgumentError::new("Invalid base64 data").into())
+    Err(Error::invalid_input("Invalid base64 data"))
 }
 
 fn percent_encode_path(value: &str) -> String {

@@ -22,8 +22,7 @@ use std::sync::Mutex;
 
 use crate::{
     cryptobox::{self as crypto_box, CryptoBox, Nonce, PrivateKey},
-    errors::CryptoError,
-    Id, Result,
+    ApiError, ApiResult, Id,
 };
 
 #[derive(Debug)]
@@ -61,12 +60,12 @@ impl CryptoContext {
         id: Id,
         pk: &crypto_box::PublicKey,
         sk: &PrivateKey,
-    ) -> Result<Self> {
+    ) -> ApiResult<Self> {
         Ok(Self::new(id, CryptoBox::try_from((pk, sk))?))
     }
 
     /// Fails when `id` is not a usable public key, as an id from the network may not be.
-    pub fn from_private_key(id: Id, sk: &PrivateKey) -> Result<Self> {
+    pub fn from_private_key(id: Id, sk: &PrivateKey) -> ApiResult<Self> {
         let pk = id.to_encryption_key()?;
         Self::from_keys(id, &pk, sk)
     }
@@ -81,14 +80,25 @@ impl CryptoContext {
         nonce
     }
 
-    pub fn encrypt(&mut self, plain: &[u8]) -> Result<Vec<u8>> {
-        let mut cipher = vec![0u8; plain.len() + Self::OVERHEAD];
+    pub fn encrypt(&mut self, plain: &[u8]) -> ApiResult<Vec<u8>> {
+        let len = plain
+            .len()
+            .checked_add(Self::OVERHEAD)
+            .ok_or(ApiError::Crypto(boson_crypto::Error::LengthOverflow))?;
+        let mut cipher = vec![0u8; len];
         self.encrypt_into(plain, &mut cipher).map(|_| cipher)
     }
 
-    pub fn encrypt_into(&mut self, plain: &[u8], cipher: &mut [u8]) -> Result<usize> {
-        if cipher.len() < plain.len() + Self::OVERHEAD {
-            return Err(CryptoError::new("The output buffer is insufficient"));
+    pub fn encrypt_into(&mut self, plain: &[u8], cipher: &mut [u8]) -> ApiResult<usize> {
+        let required = plain
+            .len()
+            .checked_add(Self::OVERHEAD)
+            .ok_or(ApiError::Crypto(boson_crypto::Error::LengthOverflow))?;
+        if cipher.len() < required {
+            return Err(ApiError::BufferTooSmall {
+                required,
+                actual: cipher.len(),
+            });
         }
 
         let nonce = self.increment_nonce();
@@ -99,34 +109,30 @@ impl CryptoContext {
         Ok(Nonce::BYTES + written)
     }
 
-    pub fn decrypt(&self, cipher: &[u8]) -> Result<Vec<u8>> {
+    pub fn decrypt(&self, cipher: &[u8]) -> ApiResult<Vec<u8>> {
         if cipher.len() <= Self::OVERHEAD {
-            return Err(CryptoError::new(format!(
-                "Ciphertext length {} must be longer than the overhead {}",
-                cipher.len(),
-                Self::OVERHEAD
-            )));
+            return Err(ApiError::Crypto(boson_crypto::Error::DecryptionFailed));
         }
         let mut plain = vec![0u8; cipher.len() - Self::OVERHEAD];
         self.decrypt_into(cipher, &mut plain).map(|_| plain)
     }
 
-    pub fn decrypt_into(&self, cipher: &[u8], plain: &mut [u8]) -> Result<usize> {
+    pub fn decrypt_into(&self, cipher: &[u8], plain: &mut [u8]) -> ApiResult<usize> {
         if cipher.len() <= Self::OVERHEAD {
-            return Err(CryptoError::new(format!(
-                "Ciphertext length {} must be longer than the overhead {}",
-                cipher.len(),
-                Self::OVERHEAD
-            )));
+            return Err(ApiError::Crypto(boson_crypto::Error::DecryptionFailed));
         }
-        if plain.len() < cipher.len() - Self::OVERHEAD {
-            return Err(CryptoError::new("The output buffer for plain text is insufficient"));
+        let required = cipher.len() - Self::OVERHEAD;
+        if plain.len() < required {
+            return Err(ApiError::BufferTooSmall {
+                required,
+                actual: plain.len(),
+            });
         }
 
         let nonce = Nonce::try_from(&cipher[..Nonce::BYTES])?;
         let mut last_nonce = self.last_peer_nonce.lock().unwrap();
         if last_nonce.as_ref().is_some_and(|last| last == &nonce) {
-            return Err(CryptoError::new("Duplicated nonce"));
+            return Err(ApiError::DuplicateNonce);
         }
         *last_nonce = Some(nonce.clone());
 

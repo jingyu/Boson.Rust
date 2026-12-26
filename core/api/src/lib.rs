@@ -20,11 +20,11 @@
 
 #![allow(missing_docs)]
 
+pub mod api_error;
 pub mod connection_status;
 pub mod connection_status_listener;
 pub mod crypto_context;
 pub mod crypto_identity;
-pub mod errors;
 pub mod id;
 pub mod identity;
 pub mod logger;
@@ -41,11 +41,11 @@ pub mod version;
 pub use boson_crypto::{cryptobox, hash, key_derivation, random, signature};
 
 pub use crate::{
+    api_error::{ApiError, ApiResult},
     connection_status::ConnectionStatus,
     connection_status_listener::{ConnectionStatusListener, ListenerRegistration},
     cryptobox::CryptoBox,
     crypto_identity::CryptoIdentity,
-    errors::{Error, Result, *},
     id::{Id, DID_PREFIX},
     identity::Identity,
     lookup_option::LookupOption,
@@ -161,11 +161,8 @@ macro_rules! unwrap_mut {
 
 use std::net::IpAddr;
 #[doc(hidden)]
-pub fn local_addr(ipv4: bool) -> Result<IpAddr> {
-    let if_addrs = match get_if_addrs::get_if_addrs() {
-        Ok(v) => v,
-        Err(e) => return Err(e.into()),
-    };
+pub fn local_addr(ipv4: bool) -> std::io::Result<IpAddr> {
+    let if_addrs = get_if_addrs::get_if_addrs()?;
 
     for iface in if_addrs {
         let name = iface.name.to_ascii_lowercase();
@@ -180,7 +177,10 @@ pub fn local_addr(ipv4: bool) -> Result<IpAddr> {
             return Ok(ip);
         }
     }
-    Err(NetworkError::new("No working network interfaces"))
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AddrNotAvailable,
+        "No working network interfaces",
+    ))
 }
 
 #[doc(hidden)]

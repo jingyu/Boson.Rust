@@ -21,10 +21,9 @@
 use std::fmt;
 use url::Url;
 
-use boson_api::{
-    errors::{ArgumentError, Result},
-    Id,
-};
+use boson_api::Id;
+
+use crate::{Error, Result};
 
 /// Code identifying an enrollment request and the Director it belongs to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,21 +48,21 @@ impl EnrollmentCode {
         let text = text.trim();
         let rest = text
             .strip_prefix("boson:enroll:1:")
-            .ok_or_else(|| ArgumentError::new("Not an enrollment code"))?;
+            .ok_or_else(|| Error::invalid_input("Not an enrollment code"))?;
         let mut fields = rest.splitn(3, ':');
         let request_id = fields
             .next()
-            .ok_or_else(|| ArgumentError::new("Not an enrollment code"))?
+            .ok_or_else(|| Error::invalid_input("Not an enrollment code"))?
             .parse::<Id>()
-            .map_err(|_| ArgumentError::new("Not an enrollment code"))?;
+            .map_err(|_| Error::invalid_input("Not an enrollment code"))?;
         let node_id = fields
             .next()
-            .ok_or_else(|| ArgumentError::new("Not an enrollment code"))?
+            .ok_or_else(|| Error::invalid_input("Not an enrollment code"))?
             .parse::<Id>()
-            .map_err(|_| ArgumentError::new("Not an enrollment code"))?;
+            .map_err(|_| Error::invalid_input("Not an enrollment code"))?;
         let url = fields
             .next()
-            .ok_or_else(|| ArgumentError::new("Not an enrollment code"))?
+            .ok_or_else(|| Error::invalid_input("Not an enrollment code"))?
             .to_owned();
         check_url(&url)?;
         Ok(Self {
@@ -86,8 +85,7 @@ impl EnrollmentCode {
     }
 
     pub fn to_supernode_code(&self) -> Result<crate::SuperNodeCode> {
-        crate::SuperNodeCode::of(self.node_id, self.url.clone())
-            .map_err(|error| ArgumentError::new(error).into())
+        crate::SuperNodeCode::of(self.node_id, self.url.clone()).map_err(Error::invalid_input)
     }
 
     pub fn to_super_node_code(&self) -> Result<crate::SuperNodeCode> {
@@ -120,9 +118,9 @@ const ENROLLMENT_CLAIM_PREFIX: &[u8] = b"boson:sig:1:enroll-claim";
 
 fn check_url(url: &str) -> Result<()> {
     let parsed =
-        Url::parse(url).map_err(|error| ArgumentError::new(format!("Invalid URL: {error}")))?;
+        Url::parse(url).map_err(|error| Error::invalid_input(format!("Invalid URL: {error}")))?;
     if !matches!(parsed.scheme(), "http" | "https") {
-        return Err(ArgumentError::new("Enrollment URL must use http or https").into());
+        return Err(Error::invalid_input("Enrollment URL must use http or https"));
     }
     Ok(())
 }

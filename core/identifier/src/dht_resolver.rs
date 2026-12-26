@@ -20,9 +20,9 @@
 
 use std::{sync::Arc, time::SystemTime};
 
-use boson_api::{Id, LookupOption, Node, Result};
+use boson_api::{Id, LookupOption, Node};
 
-use super::{Card, ResolutionMetadata, ResolutionOptions, ResolutionResult, Resolver};
+use super::{Card, ResolutionMetadata, ResolutionOptions, ResolutionResult, Resolver, Result};
 
 pub struct DHTResolver {
     node: Arc<dyn Node>,

@@ -27,12 +27,13 @@ use serde_cbor::Value;
 
 use boson_api::{utils, Id};
 use crate::{
+    Error,
     Message,
     MessageHandler,
     MessageContentHandler,
     MessageOriginated,
     MessageType,
-    errors::EncodingError,
+    Result,
 };
 use super::photon_content::PhotonContent;
 
@@ -139,11 +140,11 @@ impl PhotonMessage {
         payload: Value,
         sent_at: i64,
         received_at: i64,
-    ) -> boson_api::Result<Self> {
+    ) -> Result<Self> {
         if version != Self::VERSION {
-            return Err(EncodingError::new(
+            return Err(Error::encoding(
                 format!("Unsupported message version: {version}")
-            ).into());
+            ));
         }
 
         Ok(
@@ -193,9 +194,9 @@ impl PhotonMessage {
         self.rid = rid;
     }
 
-    pub(crate) fn from_or_throw(&self) -> boson_api::Result<&Id> {
+    pub(crate) fn from_or_throw(&self) -> Result<&Id> {
         self.from.as_ref().ok_or_else(|| {
-            boson_api::errors::StateError::new("Message sender is not set").into()
+            Error::invalid_state("Message sender is not set")
         })
     }
 

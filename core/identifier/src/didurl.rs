@@ -22,12 +22,9 @@ use std::{fmt, str::FromStr};
 
 use unicode_normalization::UnicodeNormalization;
 
-use boson_api::{
-    errors::{MalformedError, StateError},
-    Error, Id, Result,
-};
+use boson_api::Id;
 
-use crate::{DID_METHOD, DID_SCHEME};
+use crate::{Error, Result, DID_METHOD, DID_SCHEME};
 
 /// A `did:boson:` URL, or a relative reference to one.
 ///
@@ -87,20 +84,19 @@ impl DIDUrl {
         }
 
         let (scheme, rest) = split_component(spec, ':').ok_or_else(|| {
-            MalformedError::new(format!("Missing DIDURL scheme: {spec}"))
+            Error::invalid_did_url(format!("Missing DIDURL scheme: {spec}"))
         })?;
         if !scheme.eq_ignore_ascii_case(DID_SCHEME) {
-            return Err(MalformedError::new(format!("Invalid DIDURL scheme: {scheme}")).into());
+            return Err(Error::invalid_did_url(format!("Invalid DIDURL scheme: {scheme}")));
         }
 
         let (method, rest) = split_component(rest, ':').ok_or_else(|| {
-            MalformedError::new(format!("Missing DIDURL method: {spec}"))
+            Error::invalid_did_url(format!("Missing DIDURL method: {spec}"))
         })?;
         if !method.eq_ignore_ascii_case(DID_METHOD) {
-            return Err(MalformedError::new(format!(
+            return Err(Error::invalid_did_url(format!(
                 "Unsupported DIDURL method: {method}"
-            ))
-            .into());
+            )));
         }
 
         let end = rest
@@ -108,10 +104,10 @@ impl DIDUrl {
             .unwrap_or(rest.len());
         let id_text = &rest[..end];
         if id_text.is_empty() {
-            return Err(StateError::new("Missing DIDURL method specific id").into());
+            return Err(Error::invalid_did_url("Missing DIDURL method specific id"));
         }
         let id = id_text.parse::<Id>().map_err(|_| {
-            MalformedError::new(format!("Invalid DIDURL method specific id: {id_text}"))
+            Error::invalid_did_url(format!("Invalid DIDURL method specific id: {id_text}"))
         })?;
 
         let mut url = Self {
@@ -141,10 +137,9 @@ impl DIDUrl {
 
         if !remainder.is_empty() {
             if !remainder.starts_with('/') {
-                return Err(MalformedError::new(format!(
+                return Err(Error::invalid_did_url(format!(
                     "Invalid DIDURL path: {remainder}"
-                ))
-                .into());
+                )));
             }
             self.path = Some(remainder.nfc().collect());
         }
@@ -169,9 +164,8 @@ impl DIDUrl {
 
     /// Converts this DID URL to a generic [`url::Url`].
     pub fn to_uri(&self) -> Result<url::Url> {
-        url::Url::parse(&self.to_string()).map_err(|error| {
-            MalformedError::new(format!("Invalid DIDURL: {error}")).into()
-        })
+        url::Url::parse(&self.to_string())
+            .map_err(|error| Error::invalid_did_url(format!("Invalid DIDURL: {error}")))
     }
 
     pub fn scheme(&self) -> Option<&str> {

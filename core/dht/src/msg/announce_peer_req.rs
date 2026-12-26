@@ -18,12 +18,8 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-use boson_api::{
-    errors::{Error, Result},
-    utils,
-    Id,
-    PeerInfo,
-};
+use crate::{Error, Result};
+use boson_api::{utils, Id, PeerInfo};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 

@@ -121,10 +121,7 @@ impl Transport {
     }
 
     async fn authenticated(&self, request: impl Fn() -> RequestBuilder) -> Result<Response> {
-        let token = self
-            .tokens
-            .token()
-            .map_err(|error| HiggsError::Authentication(error.into()))?;
+        let token = self.tokens.token()?;
         let response = request().bearer_auth(&token).send().await?;
         if response.status() == StatusCode::UNAUTHORIZED {
             let date = response
@@ -134,10 +131,7 @@ impl Transport {
                 .and_then(|date| httpdate::parse_http_date(date).ok());
             if self.tokens.rejected(&token, date) {
                 drop(response);
-                let fresh = self
-                    .tokens
-                    .token()
-                    .map_err(|error| HiggsError::Authentication(error.into()))?;
+                let fresh = self.tokens.token()?;
                 return Ok(request().bearer_auth(fresh).send().await?);
             }
         }
@@ -196,7 +190,7 @@ struct TokenSource {
 }
 
 impl TokenSource {
-    fn token(&self) -> boson_api::Result<String> {
+    fn token(&self) -> Result<String> {
         let mut state = self.state.lock().unwrap();
         let now = Instant::now();
         if let Some((token, refresh_at)) = &state.current
@@ -233,11 +227,14 @@ impl TokenSource {
         state.skewed_token.as_deref() == Some(token)
     }
 
-    fn sign(&self, now: i128) -> boson_api::Result<String> {
+    fn sign(&self, now: i128) -> Result<String> {
+        fn auth_err(error: impl std::error::Error + Send + Sync + 'static) -> HiggsError {
+            HiggsError::Authentication(Arc::new(error))
+        }
         let device_id = self.device.id();
         let issued_at = now - BACKDATE_SECS;
         let expiration = now + i128::from(TOKEN_LIFETIME.as_secs());
-        let protected = serde_cbor::to_vec(&BTreeMap::from([(1, -8i64)]))?;
+        let protected = serde_cbor::to_vec(&BTreeMap::from([(1, -8i64)])).map_err(auth_err)?;
         let payload = serde_cbor::to_vec(&BTreeMap::from([
             (1i64, Cbor::Bytes(device_id.as_bytes().to_vec())),
             (2, Cbor::Bytes(self.user_id.as_bytes().to_vec())),
@@ -247,22 +244,27 @@ impl TokenSource {
             (6, Cbor::Integer(issued_at)),
             (9, Cbor::Text("api:client".to_owned())),
             (12, Cbor::Bytes(device_id.as_bytes().to_vec())),
-        ]))?;
+        ]))
+        .map_err(auth_err)?;
         let signing_data = serde_cbor::to_vec(&Cbor::Array(vec![
             Cbor::Text("Signature1".to_owned()),
             Cbor::Bytes(protected.clone()),
             Cbor::Bytes(Vec::new()),
             Cbor::Bytes(payload.clone()),
-        ]))?;
-        let signature = self.device.sign(&signing_data)?;
+        ]))
+        .map_err(auth_err)?;
+        let signature = self.device.sign(&signing_data).map_err(auth_err)?;
 
         let mut token = vec![0xd2];
-        token.extend(serde_cbor::to_vec(&Cbor::Array(vec![
-            Cbor::Bytes(protected),
-            Cbor::Map(BTreeMap::new()),
-            Cbor::Bytes(payload),
-            Cbor::Bytes(signature),
-        ]))?);
+        token.extend(
+            serde_cbor::to_vec(&Cbor::Array(vec![
+                Cbor::Bytes(protected),
+                Cbor::Map(BTreeMap::new()),
+                Cbor::Bytes(payload),
+                Cbor::Bytes(signature),
+            ]))
+            .map_err(auth_err)?,
+        );
         Ok(URL_SAFE_NO_PAD.encode(token))
     }
 }

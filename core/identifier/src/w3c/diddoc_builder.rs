@@ -24,13 +24,13 @@ use indexmap::IndexMap;
 use serde::Serialize;
 use unicode_normalization::UnicodeNormalization;
 
-use boson_api::{errors::ArgumentError, unwrap, CryptoIdentity, Identity, Result};
+use boson_api::{unwrap, CryptoIdentity, Identity};
 
 use crate::{
     did_constants as constants,
     proof::{Proof, ProofPurpose, ProofType},
     w3c::{diddoc::Service, DIDDocument, VerifiableCredential as VC},
-    BosonIdentityObjectBuilder, Card, VerificationMethod as VM,
+    BosonIdentityObjectBuilder, Card, Error, Result, VerificationMethod as VM,
 };
 
 pub struct DIDDocumentBuilder {
@@ -81,7 +81,7 @@ impl DIDDocumentBuilder {
 
     pub fn with_context(&mut self, context: &str) -> Result<&mut Self> {
         if context.is_empty() {
-            return Err(ArgumentError::new("Context cannot be empty"));
+            return Err(Error::invalid_input("Context cannot be empty"));
         }
         let normalized = context.nfc().collect::<String>();
         if !self.contexts.contains(&normalized) {
@@ -141,7 +141,7 @@ impl DIDDocumentBuilder {
 
     pub fn with_credential(&mut self, vc: VC) -> Result<&mut Self> {
         if vc.subject().id() != self.identity.id() {
-            return Err(ArgumentError::new("VC subject does not match identity"));
+            return Err(Error::invalid_input("VC subject does not match identity"));
         }
         self.credentials.push(vc);
         Ok(self)
@@ -150,7 +150,7 @@ impl DIDDocumentBuilder {
     pub fn with_credentials(&mut self, vcs: Vec<VC>) -> Result<&mut Self> {
         for vc in &vcs {
             if vc.subject().id() != self.identity.id() {
-                return Err(ArgumentError::new(
+                return Err(Error::invalid_input(
                     "The subject of one VC does not match identity",
                 ));
             }
@@ -170,7 +170,7 @@ impl DIDDocumentBuilder {
         T: Serialize,
     {
         if credential_type.is_empty() {
-            return Err(ArgumentError::new("Credential type cannot be empty"));
+            return Err(Error::invalid_input("Credential type cannot be empty"));
         }
 
         self.with_credential(
@@ -195,17 +195,17 @@ impl DIDDocumentBuilder {
         let did_url = Self::normalize_subject_id(self.identity.id(), id)?;
 
         if service_type.is_empty() {
-            return Err(ArgumentError::new("Service type cannot be empty"));
+            return Err(Error::invalid_input("Service type cannot be empty"));
         }
         if endpoint.is_empty() {
-            return Err(ArgumentError::new("Service endpoint cannot be empty"));
+            return Err(Error::invalid_input("Service endpoint cannot be empty"));
         }
 
         if properties.contains_key("id")
             || properties.contains_key("type")
             || properties.contains_key("serviceEndpoint")
         {
-            return Err(ArgumentError::new(
+            return Err(Error::invalid_input(
                 "Service properties cannot contain 'id', 'type' or 'serviceEndpoint'",
             ));
         }

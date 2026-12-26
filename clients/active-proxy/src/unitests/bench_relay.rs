@@ -17,8 +17,8 @@ use std::{
 };
 use tokio::{net::TcpStream, runtime, sync::oneshot, task};
 
-use crate::{connection::ProxyConnection, connection_handler::ConnectionHandler, packet};
-use boson_api::{cryptobox, CryptoContext, Id, Result};
+use crate::{connection::ProxyConnection, connection_handler::ConnectionHandler, packet, Result};
+use boson_api::{cryptobox, CryptoContext, Id};
 
 const DATA_OVERHEAD: usize = 3 + cryptobox::Nonce::BYTES + cryptobox::CryptoBox::MAC_BYTES;
 const CHUNK: usize = 32_000;

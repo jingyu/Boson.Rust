@@ -23,6 +23,7 @@
 #![allow(missing_docs)]
 
 mod date;
+mod error;
 
 pub mod did_constants;
 pub mod didurl;
@@ -56,7 +57,6 @@ pub mod dht_resolver;
 pub mod filesystem_resolution_cache;
 pub mod registry;
 pub mod resolution_cache;
-pub mod resolution_errors;
 pub mod resolver;
 pub mod vouch;
 pub mod vouch_builder;
@@ -73,11 +73,11 @@ pub use crate::{
     dht_resolver::DHTResolver,
     did_constants::{self as constants, DID_METHOD, DID_SCHEME},
     didurl::DIDUrl,
+    error::{Error, Result},
     filesystem_resolution_cache::FileSystemResolutionCache,
     proof::Proof,
     registry::{PublishedCard, Registry, RegistryResolver},
     resolution_cache::ResolutionCache,
-    resolution_errors::{RegistryError, ResolutionCacheError, ResolverError},
     resolver::{
         ResolutionMetadata, ResolutionOptions, ResolutionResult, ResolutionStatus, Resolver,
     },

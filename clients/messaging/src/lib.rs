@@ -28,7 +28,7 @@ pub(crate) mod database;
 pub mod client;
 pub(crate) mod client_listeners;
 pub mod options;
-pub mod errors;
+mod error;
 pub mod messaging_client;
 
 pub mod session_info;
@@ -49,6 +49,8 @@ pub mod content_type;
 pub mod content_disposition;
 pub mod message;
 pub mod message_listener;
+
+pub use error::{Error, Result};
 
 pub use {
     options::{Options, OptionsBuilder},

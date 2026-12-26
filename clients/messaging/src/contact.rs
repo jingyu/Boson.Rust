@@ -19,12 +19,8 @@
 // SOFTWARE.
 
 use std::{any::Any, time::SystemTime};
-use boson_api::{
-    Id,
-    Result,
-    Error,
-    errors::ArgumentError,
-};
+use boson_api::Id;
+use crate::{Error, Result};
 
 /// The type of a contact.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,7 +48,7 @@ impl TryFrom<i32> for ContactType {
             0 => Ok(ContactType::Auto),
             1 => Ok(ContactType::Friend),
             2 => Ok(ContactType::Channel),
-            _ => Err(ArgumentError::new(format!("invalid contact type {}", value))),
+            _ => Err(Error::invalid_input(format!("invalid contact type {}", value))),
         }
     }
 }

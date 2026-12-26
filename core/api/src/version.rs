@@ -22,7 +22,7 @@ use std::collections::HashMap;
 
 use once_cell::sync::Lazy;
 
-use crate::errors::{ArgumentError, Result};
+use crate::{ApiError, ApiResult};
 
 /// The general node implementation's short name.
 pub const NODE_TAG_NAME: &str = "MK";
@@ -36,10 +36,10 @@ static NAMES: Lazy<HashMap<&'static str, &'static str>> = Lazy::new(|| {
 });
 
 /// Encodes a two-character software name and a 16-bit version into one integer.
-pub fn build(name: &str, version: i32) -> Result<i32> {
+pub fn build(name: &str, version: i32) -> ApiResult<i32> {
     let bytes = name.as_bytes();
     if bytes.len() < 2 {
-        return Err(ArgumentError::new(
+        return Err(ApiError::invalid_input(
             "Invalid name: must be at least 2 characters",
         ));
     }

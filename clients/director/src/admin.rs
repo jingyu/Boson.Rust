@@ -33,20 +33,14 @@ use serde::de::DeserializeOwned;
 use serde_json::{json, Map, Value};
 use url::Url;
 
-use boson_api::{
-    errors::{ArgumentError, Error, MalformedError, NetworkError, Result, StateError},
-    signature::KeyPair as SignKeyPair,
-    Id,
-};
+use boson_api::{signature::KeyPair as SignKeyPair, Id};
 
 use crate::{
-    base64url, AdminOptions, AdminPlanRef, BlacklistRef, BlacklistUpdate, BlacklistedNode,
-    ConflictError, Device, Enrollment, EnrollmentApproval, Feature, FeatureFilter, FeatureUpdate,
-    FederatedHost, FederatedNode, FederatedNodeHealth, FederationProposal, ForbiddenError,
-    InvalidRequestError, NewPayment, NewPlan, NewUser, NotEnabledError, NotFoundError,
-    PaginatedResult, PassphraseRequiredError, Payment, PaymentUpdate, Plan, PlanUpdate, Profile,
-    RateLimitError, ServerError, ServiceBusyError, Sort, Status, Subscription, SubscriptionUpdate,
-    UnauthorizedError, UserUpdate,
+    base64url, AdminOptions, AdminPlanRef, BlacklistRef, BlacklistUpdate, BlacklistedNode, Device,
+    Enrollment, EnrollmentApproval, Error, Feature, FeatureFilter, FeatureUpdate, FederatedHost,
+    FederatedNode, FederatedNodeHealth, FederationProposal, NewPayment, NewPlan, NewUser,
+    PaginatedResult, Payment, PaymentUpdate, Plan, PlanUpdate, Profile, Result, Sort, Status,
+    Subscription, SubscriptionUpdate, UserUpdate,
 };
 
 const API_PREFIX: &str = "api/v1/admin";
@@ -77,7 +71,7 @@ impl AdminClient {
         options.check_completeness()?;
         let user_id = *options
             .user_id()
-            .ok_or_else(|| ArgumentError::new("user identity must be set"))?;
+            .ok_or_else(|| Error::invalid_input("user identity must be set"))?;
         let mut base_url = options.director_url().clone();
         let path = base_url.path().trim_end_matches('/');
         let path = if path.ends_with(API_PREFIX) {
@@ -94,12 +88,10 @@ impl AdminClient {
             builder = builder.danger_accept_invalid_certs(true);
         } else if let Some(node_id) = options.node_id() {
             let tls = boson_http::tls::client_config(node_id)
-                .map_err(|error| NetworkError::new(format!("TLS setup failed: {error}")))?;
+                .map_err(|error| Error::network(format!("TLS setup failed: {error}")))?;
             builder = builder.tls_backend_preconfigured(tls);
         }
-        let client = builder
-            .build()
-            .map_err(|error| NetworkError::new(error.to_string()))?;
+        let client = builder.build()?;
 
         Ok(Self {
             client,
@@ -118,7 +110,9 @@ impl AdminClient {
         lifetime: Duration,
     ) -> Result<String> {
         if lifetime.is_zero() || lifetime > Duration::from_secs(3600) {
-            return Err(ArgumentError::new("An admin access token lives up to an hour").into());
+            return Err(Error::invalid_input(
+                "An admin access token lives up to an hour",
+            ));
         }
         sign_admin_token(
             user_key,
@@ -192,7 +186,7 @@ impl AdminClient {
     pub async fn update_user(&self, user_id: &Id, update: &UserUpdate) -> Result<()> {
         self.check_open()?;
         if update.is_empty() {
-            return Err(ArgumentError::new("Empty user profile").into());
+            return Err(Error::invalid_input("Empty user profile"));
         }
         self.send_empty(
             Method::PUT,
@@ -283,7 +277,7 @@ impl AdminClient {
                 return Ok(enrollment);
             }
         }
-        Err(StateError::new("The enrollment request is still open").into())
+        Err(Error::invalid_state("The enrollment request is still open"))
     }
 
     pub async fn approve_enrollment(
@@ -374,7 +368,7 @@ impl AdminClient {
     ) -> Result<()> {
         self.check_open()?;
         if update.is_empty() {
-            return Err(ArgumentError::new("Empty subscription information").into());
+            return Err(Error::invalid_input("Empty subscription information"));
         }
         self.send_empty(
             Method::PUT,
@@ -466,7 +460,7 @@ impl AdminClient {
     ) -> Result<()> {
         self.check_open()?;
         if update.is_empty() {
-            return Err(ArgumentError::new("Empty plan information").into());
+            return Err(Error::invalid_input("Empty plan information"));
         }
         self.send_empty(
             Method::PUT,
@@ -724,7 +718,9 @@ impl AdminClient {
         self.check_open()?;
         if let Some(note) = note {
             if note.chars().count() > 256 {
-                return Err(InvalidRequestError::new("Note longer than 256 characters"));
+                return Err(Error::InvalidRequest(
+                    "Note longer than 256 characters".to_owned(),
+                ));
             }
         }
         let mut body = Map::new();
@@ -920,7 +916,9 @@ impl AdminClient {
         self.check_open()?;
         if let Some(note) = note {
             if note.chars().count() > 256 {
-                return Err(InvalidRequestError::new("Note longer than 256 characters"));
+                return Err(Error::InvalidRequest(
+                    "Note longer than 256 characters".to_owned(),
+                ));
             }
         }
         let mut body = Map::new();
@@ -980,27 +978,19 @@ impl AdminClient {
             let cache = self
                 .node_id
                 .lock()
-                .map_err(|_| StateError::new("Admin node ID cache lock poisoned"))?;
+                .map_err(|_| Error::invalid_state("Admin node ID cache lock poisoned"))?;
             if let Some(node_id) = *cache {
                 return Ok(node_id);
             }
         }
-        let response = self
-            .client
-            .get(self.url("id")?)
-            .send()
-            .await
-            .map_err(network_error)?;
-        let body: Value = self
-            .decode_json(response)
-            .await
-            .map_err(|error| MalformedError::new(error.to_string()))?;
+        let response = self.client.get(self.url("id")?).send().await?;
+        let body: Value = self.decode_json(response).await?;
         let node_id = body
             .get("id")
             .and_then(Value::as_str)
-            .ok_or_else(|| MalformedError::new("missing 'id'"))?
+            .ok_or_else(|| Error::malformed("missing 'id'"))?
             .parse::<Id>()
-            .map_err(|error| MalformedError::new(format!("invalid node id: {error}")))?;
+            .map_err(|error| Error::malformed(format!("invalid node id: {error}")))?;
         if let Ok(mut cache) = self.node_id.lock() {
             *cache = Some(node_id);
         }
@@ -1014,7 +1004,7 @@ impl AdminClient {
         let key = self
             .options
             .user_key()
-            .ok_or_else(|| StateError::new("admin user key is not configured"))?;
+            .ok_or_else(|| Error::invalid_state("admin user key is not configured"))?;
         let node_id = self.resolve_node_id().await?;
         sign_admin_token(
             key,
@@ -1047,7 +1037,7 @@ impl AdminClient {
         if let Some(body) = body {
             request = request.json(&body);
         }
-        request.send().await.map_err(network_error)
+        Ok(request.send().await?)
     }
 
     async fn decode_json<T: DeserializeOwned>(&self, response: reqwest::Response) -> Result<T> {
@@ -1058,12 +1048,12 @@ impl AdminClient {
         }
         if status == StatusCode::NO_CONTENT {
             return serde_json::from_value(Value::Null)
-                .map_err(|error| MalformedError::new(error.to_string()).into());
+                .map_err(|error| Error::malformed(error.to_string()));
         }
         response
             .json::<T>()
             .await
-            .map_err(|error| MalformedError::new(error.to_string()).into())
+            .map_err(|error| Error::malformed(error.to_string()))
     }
 
     async fn get_json<T: DeserializeOwned>(
@@ -1134,12 +1124,12 @@ impl AdminClient {
     fn url(&self, path: &str) -> Result<Url> {
         self.base_url
             .join(path.trim_start_matches('/'))
-            .map_err(|error| NetworkError::new(error.to_string()).into())
+            .map_err(|error| Error::network(error.to_string()))
     }
 
     fn check_open(&self) -> Result<()> {
         if self.is_closed() {
-            Err(StateError::new("Admin client is closed").into())
+            Err(Error::invalid_state("Admin client is closed"))
         } else {
             Ok(())
         }
@@ -1182,7 +1172,7 @@ fn sign_admin_token(
     let issuer = Id::from(user_key.public_key());
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_err(|error| StateError::new(format!("System clock error: {error}")))?;
+        .map_err(|error| Error::invalid_state(format!("System clock error: {error}")))?;
     let issued_at = now.as_secs() as i64 - ADMIN_TOKEN_BACKDATE_SECS;
     let expires_at = now.as_secs() as i64 + lifetime.as_secs() as i64;
     let protected = serde_cbor::to_vec(&BTreeMap::from([(1i64, Cbor::Integer(-8))]))?;
@@ -1217,17 +1207,17 @@ fn sign_admin_token(
 fn admin_response_error(status: u16, text: &str) -> Error {
     let message = parse_error_message(text);
     match status {
-        400 => InvalidRequestError::new(message),
-        401 => UnauthorizedError::new(message),
-        403 => ForbiddenError::new(message),
-        404 => NotFoundError::new(message),
-        406 | 501 => NotEnabledError::new(status, message),
-        408 => ServerError::new(status, message),
-        409 | 412 => ConflictError::new(message),
-        428 => PassphraseRequiredError::new(message),
-        429 => RateLimitError::new(message),
-        503 => ServiceBusyError::new(message),
-        _ => ServerError::new(status, message),
+        400 => Error::InvalidRequest(message),
+        401 => Error::Unauthorized(message),
+        403 => Error::Forbidden(message),
+        404 => Error::NotFound(message),
+        406 | 501 => Error::NotEnabled { status, message },
+        408 => Error::Server { status, message },
+        409 | 412 => Error::Conflict(message),
+        428 => Error::PassphraseRequired(message),
+        429 => Error::RateLimited(message),
+        503 => Error::ServiceBusy(message),
+        _ => Error::Server { status, message },
     }
 }
 
@@ -1247,10 +1237,6 @@ fn parse_error_message(text: &str) -> String {
         return message.to_owned();
     }
     trimmed.to_owned()
-}
-
-fn network_error(error: reqwest::Error) -> Error {
-    NetworkError::new(error.to_string()).into()
 }
 
 #[cfg(test)]

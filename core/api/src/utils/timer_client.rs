@@ -25,7 +25,7 @@ use std::sync::{
 use tokio::sync::{mpsc, oneshot};
 
 use super::handler::{BoxHandler, LocalBoxHandler};
-use crate::errors::{Result, StateError};
+use crate::{ApiError, ApiResult};
 
 pub type TimerId = u64;
 
@@ -67,7 +67,7 @@ impl<H> TimerClient<H> {
         delay: u64,
         interval: Option<u64>,
         callback: H,
-    ) -> Result<TimerId> {
+    ) -> ApiResult<TimerId> {
         let timer_id = self.next_timer_id();
         self.sender
             .send(TimerCmd::Add {
@@ -76,25 +76,25 @@ impl<H> TimerClient<H> {
                 interval,
                 cb: callback,
             })
-            .map_err(|_| StateError::new("timer channel closed"))?;
+            .map_err(|_| ApiError::invalid_state("timer channel closed"))?;
         Ok(timer_id)
     }
 
-    pub fn cancel_timer(&self, timer_id: TimerId) -> Result<()> {
+    pub fn cancel_timer(&self, timer_id: TimerId) -> ApiResult<()> {
         self.sender
             .send(TimerCmd::Cancel { timer_id })
-            .map_err(|_| StateError::new("timer channel closed"))?;
+            .map_err(|_| ApiError::invalid_state("timer channel closed"))?;
         Ok(())
     }
 
-    pub async fn stop_timers(&self) -> Result<()> {
+    pub async fn stop_timers(&self) -> ApiResult<()> {
         let (tx, rx) = oneshot::channel();
         self.sender
             .send(TimerCmd::Stop { complete: tx })
-            .map_err(|_| StateError::new("timer channel closed"))?;
+            .map_err(|_| ApiError::invalid_state("timer channel closed"))?;
 
         rx.await
-            .map_err(|_| StateError::new("timer shutdown acknowledgement dropped"))?;
+            .map_err(|_| ApiError::invalid_state("timer shutdown acknowledgement dropped"))?;
         Ok(())
     }
 }

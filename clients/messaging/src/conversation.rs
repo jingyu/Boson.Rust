@@ -23,8 +23,8 @@ use std::{
     time::SystemTime,
 };
 
-use boson_api::{Result, Id};
-use crate::contact::Contact;
+use boson_api::Id;
+use crate::{contact::Contact, Result};
 
 /// A conversation between the local user and another party (person or channel).
 ///

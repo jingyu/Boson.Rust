@@ -241,7 +241,6 @@ dependencies = [
  "base64 0.22.1",
  "boson-crypto",
  "bs58",
- "diesel",
  "futures",
  "get_if_addrs",
  "hex",

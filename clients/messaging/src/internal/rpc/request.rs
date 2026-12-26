@@ -21,10 +21,7 @@
 use serde::Serialize;
 use serde_cbor::Value as CborValue;
 
-use boson_api::{
-    Id,
-    Result
-};
+use boson_api::Id;
 use crate::internal::{
     ChannelSessionKeyRotation,
     ContactMutation,
@@ -35,7 +32,8 @@ use crate::internal::{
 use crate::{
     invite_ticket::InviteTicket,
     channel::Role,
-    errors::EncodingError
+    Error,
+    Result,
 };
 
 
@@ -103,7 +101,7 @@ impl RPCRequest {
 
     pub(crate) fn serialize(&self) -> Result<Vec<u8>> {
         serde_cbor::to_vec(self)
-            .map_err(|error| EncodingError::new(format!("Encoding RPC request failed: {error}")).into())
+            .map_err(|error| Error::encoding(format!("Encoding RPC request failed: {error}")))
     }
 
     pub(crate) fn list_sessions(id: i64) -> Self {

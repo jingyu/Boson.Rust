@@ -28,8 +28,6 @@ use std::{
 
 use boson_api::{
     Id,
-    Result,
-    errors::{ArgumentError, StateError},
     logger, signature
 };
 
@@ -43,6 +41,8 @@ use crate::{
     MessagingClient,
     FriendRequest,
     Conversation,
+    Error,
+    Result,
 };
 
 use crate::client_listeners::ClientListeners;
@@ -313,12 +313,11 @@ impl Client {
     /// for.
     pub async fn revoke_session(&self, device_id: &Id) -> Result<()> {
         if device_id == self.device_id() {
-            return Err(ArgumentError::new("Cannot revoke the current session"));
+            return Err(Error::invalid_input("Cannot revoke the current session"));
         }
         self.verticle_client()?
             .revoke_session(*device_id)
             .await
-            .map_err(|e| e.into())
     }
 }
 
@@ -334,26 +333,24 @@ impl Client {
         hello: Option<impl Into<String>>,
     ) -> Result<()> {
         if &user_id == self.user_id() {
-            return Err(ArgumentError::new("Cannot send friend request to yourself"));
+            return Err(Error::invalid_input("Cannot send friend request to yourself"));
         }
 
         self.verticle_client()?
             .friend_request(user_id, hello.map(Into::into))
             .await
-            .map_err(|e| e.into())
     }
 
     /// Accepts a pending friend request.
     pub async fn accept_friend_request(&self, user_id: Id) -> Result<()> {
         if &user_id == self.user_id() {
-            return Err(ArgumentError::new(
+            return Err(Error::invalid_input(
                 "Cannot accept friend request from yourself",
             ));
         }
         self.verticle_client()?
             .friend_accept(user_id)
             .await
-            .map_err(|e| e.into())
     }
 
     /// Looks up a single pending friend request.
@@ -454,12 +451,11 @@ impl Client {
     /// Removes several contacts in one round trip.
     pub async fn remove_contacts(&self, ids: &[Id]) -> Result<()> {
         if ids.is_empty() {
-            return Err(ArgumentError::new("No contact IDs specified"));
+            return Err(Error::invalid_input("No contact IDs specified"));
         }
         self.verticle_client()?
             .remove_contacts(ids.to_vec())
             .await
-            .map_err(|e| e.into())
     }
 
     /// Removes every contact.
@@ -484,13 +480,12 @@ impl Client {
     ) -> Result<Channel> {
         let name = name.into().trim().to_string();
         if name.is_empty() {
-            return Err(ArgumentError::new("Channel name is required"));
+            return Err(Error::invalid_input("Channel name is required"));
         }
 
         self.verticle_client()?
             .create_channel(permission, name, notice.map(Into::into), announce)
             .await
-            .map_err(|e| e.into())
     }
 
     /// Removes a channel (owner only).
@@ -504,12 +499,12 @@ impl Client {
             || ticket.is_expired()
             || ticket.invitee().is_some_and(|id| id != self.user_id())
         {
-            return Err(ArgumentError::new(
+            return Err(Error::invalid_input(
                 "Invalid, expired or incorrectly addressed channel ticket",
             ));
         }
 
-        self.verticle_client()?.join_channel(ticket).await.map_err(|e| e.into())
+        self.verticle_client()?.join_channel(ticket).await
     }
 
     /// Leaves a channel.
@@ -599,10 +594,10 @@ impl Client {
 impl Client {
     fn verticle_client(&self) -> Result<&VerticleClient> {
         if !self.is_connected() {
-            return Err(StateError::new("Messaging client is not connected"));
+            return Err(Error::invalid_state("Messaging client is not connected"));
         }
         self.verticle_ref()
-            .ok_or_else(|| StateError::new("Messaging verticle is not deployed").into())
+            .ok_or_else(|| Error::invalid_state("Messaging verticle is not deployed"))
     }
 
     #[allow(unsafe_code)]
@@ -655,11 +650,11 @@ impl MessagingClient for Client {
     }
 
     async fn start(&self) -> Result<()> {
-        self.start().await.into()
+        self.start().await
     }
 
     async fn stop(&self) -> Result<()> {
-        self.stop().await.into()
+        self.stop().await
     }
 
     fn is_running(&self) -> bool {
@@ -865,14 +860,14 @@ impl MessagingClient for Client {
 // Helper functions
 fn check_members(members: &[Id]) -> Result<()> {
     if members.is_empty() {
-        return Err(ArgumentError::new("No members specified"));
+        return Err(Error::invalid_input("No members specified"));
     }
     Ok(())
 }
 
 fn check_role(role: Role) -> Result<()> {
     if role == Role::Owner || role == Role::Banned {
-        return Err(ArgumentError::new(
+        return Err(Error::invalid_input(
             "Owner and Banned roles cannot be assigned with this operation",
         ));
     }

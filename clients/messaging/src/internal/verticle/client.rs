@@ -24,7 +24,6 @@ use log::warn;
 
 use boson_api::{
     Id,
-    errors::{Result, StateError},
     signature
 };
 use crate::{
@@ -32,6 +31,8 @@ use crate::{
     invite_ticket::InviteTicket,
     Message,
     FriendRequestHandler,
+    Error,
+    Result,
 };
 use crate::internal::{
     ChannelMembersRole,
@@ -75,11 +76,9 @@ impl VerticleClient {
         let (promise, future) = Promise::pair();
         self.event_tx
             .send(make_event(promise))
-            .map_err(|_| StateError::new(CHANNEL_CLOSED))?;
+            .map_err(|_| Error::invalid_state(CHANNEL_CLOSED))?;
 
-        future.await.map_err(|msg|
-            StateError::new(msg).into()
-        )
+        future.await
     }
 
     pub(crate) async fn start(&self) -> Result<()> {

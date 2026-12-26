@@ -18,13 +18,8 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-use boson_api::{
-    cryptobox::Nonce,
-    errors::{Error, ProtocolError, Result},
-    utils,
-    Id,
-    Value,
-};
+use crate::{Error, Result};
+use boson_api::{cryptobox::Nonce, utils, Id, Value};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -141,21 +136,21 @@ impl TryFrom<StoreValueRequestRaw> for StoreValueRequest {
 
     fn try_from(s: StoreValueRequestRaw) -> Result<Self> {
         if s.data.is_empty() {
-            return Err(ProtocolError::new("data field \"v\" cannot be empty"));
+            return Err(Error::protocol("data field \"v\" cannot be empty"));
         }
 
         let nonce = s
             .nonce
             .map(|v| {
                 Nonce::try_from(v.as_slice())
-                    .map_err(|_| ProtocolError::new("invalid nonce length"))
+                    .map_err(|_| Error::protocol("invalid nonce length"))
             })
             .transpose()?;
 
         let value = Value::packed(s.public_key, s.recipient, nonce, s.signature, s.data, s.seq);
 
         if !value.is_valid() {
-            return Err(ProtocolError::new("The value is invalid"));
+            return Err(Error::protocol("The value is invalid"));
         }
 
         Ok(StoreValueRequest::new(value, s.token, s.expected_seq))

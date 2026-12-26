@@ -22,10 +22,10 @@ use crate::{
     msg::{msg::Method, msg::TxId, Message},
     rpc::RpcCall,
     suspicious_node_detector::SuspiciousNodeDetector,
+    Error, Result,
 };
 use boson_api::{
     cryptobox::Nonce,
-    errors::*,
     CryptoBox,
     CryptoIdentity,
     EasyHandler,
@@ -166,16 +166,16 @@ impl RpcServer {
         let socket = self.socket.borrow().clone();
         let std_socket = socket
             .as_ref()
-            .ok_or_else(|| -> Error { NetworkError::new("RPC server socket not initialized") })?
+            .ok_or_else(|| Error::network("RPC server socket not initialized"))?
             .as_ref()
             .try_clone()
-            .map_err(|e| NetworkError::new(format!("Failed to clone UDP socket: {e}")) as Error)?;
+            .map_err(|e| Error::network(format!("Failed to clone UDP socket: {e}")))?;
 
-        std_socket.set_nonblocking(true).map_err(|e| {
-            NetworkError::new(format!("Failed to configure UDP socket: {e}")) as Error
-        })?;
-        UdpSocket::from_std(std_socket).map_err(|e| -> Error {
-            NetworkError::new(format!(
+        std_socket
+            .set_nonblocking(true)
+            .map_err(|e| Error::network(format!("Failed to configure UDP socket: {e}")))?;
+        UdpSocket::from_std(std_socket).map_err(|e| {
+            Error::network(format!(
                 "Failed to create Tokio UdpSocket from std UdpSocket: {e}"
             ))
         })
@@ -188,7 +188,7 @@ impl RpcServer {
                 "Rpc server failed to bind udp socket at {}: {e}",
                 socket_addr
             );
-            NetworkError::new(format!("{e}"))
+            Error::network(format!("{e}"))
         })?;
         *self.socket.borrow_mut() = Some(Rc::new(socket));
         Ok(())
@@ -250,7 +250,7 @@ impl RpcServer {
     pub(crate) fn send_call(self: &Rc<Self>, mut call: RpcCall) -> Result<()> {
         if self.pending_calls.borrow().len() >= Self::MAX_ACTIVE_CALLS {
             call.fail();
-            return Err(StateError::new(format!(
+            return Err(Error::invalid_state(format!(
                 "Maximum number of active RPC calls ({}) reached",
                 Self::MAX_ACTIVE_CALLS
             )));
@@ -308,25 +308,19 @@ impl RpcServer {
     }
 
     pub(crate) fn send_msg(self: &Rc<Self>, msg: &Message) -> Result<usize> {
-        // Deserialize message to bytes
-        let data = serde_cbor::to_vec(msg).map_err(|e| -> Error {
-            ProtocolError::new(format!("Failed to serialize message: {e}"))
-        })?;
+        // Serialize message to bytes
+        let data = serde_cbor::to_vec(msg)?;
 
         // Encrypt message data with remote node's ID
         let cipher_len = CryptoBox::MAC_BYTES + Nonce::BYTES + data.len();
         let mut buf = vec![0u8; cipher_len + Id::BYTES];
         buf[..Id::BYTES].copy_from_slice(msg.nodeid().as_bytes());
 
-        let rc = self
+        let encrypted = self
             .identity
-            .encrypt_into(msg.remote_id(), &data, &mut buf[Id::BYTES..]);
-        let encrypted = match rc {
-            Ok(len) => len,
-            Err(e) => return Err(CryptoError::new(format!("Failed to encrypt message: {e}"))),
-        };
+            .encrypt_into(msg.remote_id(), &data, &mut buf[Id::BYTES..])?;
         if encrypted != cipher_len {
-            return Err(CryptoError::new(format!(
+            return Err(Error::invalid_state(format!(
                 "Error: encrypted length {} does not match expected {}",
                 encrypted, cipher_len
             )));
@@ -336,13 +330,13 @@ impl RpcServer {
         let socket = self.socket.borrow().clone();
         let tx = socket
             .as_ref()
-            .ok_or_else(|| -> Error { NetworkError::new("RPC server socket not initialized") })?;
+            .ok_or_else(|| Error::network("RPC server socket not initialized"))?;
         let sent_len = tx
             .send_to(&buf[..cipher_len + Id::BYTES], msg.remote_addr())
-            .map_err(|e| -> Error { NetworkError::new(format!("Failed to send message: {e}")) })?;
+            .map_err(|e| Error::network(format!("Failed to send message: {e}")))?;
 
         if sent_len != buf.len() {
-            return Err(NetworkError::new(format!(
+            return Err(Error::network(format!(
                 "Error: sent length {} does not match expected {}",
                 sent_len,
                 buf.len()

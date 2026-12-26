@@ -29,17 +29,9 @@ use std::{
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use boson_api::{
-    errors::{ArgumentError, SignatureError},
-    signature, utils,
-    CryptoIdentity, Error, Id, Result,
-};
+use boson_api::{signature, utils, CryptoIdentity, Id};
 
-use crate::{
-    date::date_opt,
-    w3c::DIDDocument,
-    CardBuilder, Credential,
-};
+use crate::{date::date_opt, w3c::DIDDocument, CardBuilder, Credential, Error, Result};
 
 const DEFAULT_PROFILE_CREDENTIAL_ID: &str = "profile";
 const DEFAULT_PROFILE_CREDENTIAL_TYPE: &str = "BosonProfile";
@@ -258,13 +250,13 @@ impl Card {
 
     pub fn validate(&self) -> Result<()> {
         if self.signature.is_empty() {
-            return Err(SignatureError::new("Card signature is empty"));
+            return Err(Error::invalid_signature("Card signature is empty"));
         }
 
         if self.is_genuine() {
             Ok(())
         } else {
-            Err(SignatureError::new("Card signature is not valid"))
+            Err(Error::invalid_signature("Card signature is not valid"))
         }
     }
 
@@ -304,13 +296,11 @@ impl Card {
     }
 
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
-        serde_cbor::to_vec(self)
-            .map_err(|error| ArgumentError::new(format!("Failed to encode Card: {error}")))
+        Ok(serde_cbor::to_vec(self)?)
     }
 
     pub fn to_pretty_string(&self) -> Result<String> {
-        serde_json::to_string_pretty(self)
-            .map_err(|error| ArgumentError::new(format!("Failed to encode Card: {error}")))
+        Ok(serde_json::to_string_pretty(self)?)
     }
 
     pub fn builder(subject: CryptoIdentity) -> CardBuilder {
@@ -338,8 +328,7 @@ impl TryFrom<&str> for Card {
     type Error = Error;
 
     fn try_from(data: &str) -> Result<Self> {
-        serde_json::from_str(data)
-            .map_err(|e| ArgumentError::new(format!("Failed to parse Card from string: {}", e)))
+        Ok(serde_json::from_str(data)?)
     }
 }
 
@@ -347,8 +336,7 @@ impl TryFrom<&[u8]> for Card {
     type Error = Error;
 
     fn try_from(data: &[u8]) -> Result<Self> {
-        serde_cbor::from_slice(data)
-            .map_err(|e| ArgumentError::new(format!("Failed to parse Card from bytes: {}", e)))
+        Ok(serde_cbor::from_slice(data)?)
     }
 }
 

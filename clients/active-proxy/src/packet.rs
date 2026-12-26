@@ -22,11 +22,10 @@ use std::mem;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use boson_api::{
-    errors::MalformedError,
     cryptobox,
     signature, Signature,
     CryptoContext,
-    Id, Identity, Result
+    Id, Identity,
 };
 
 use super::packet_type::{
@@ -39,6 +38,7 @@ use super::packet_type::{
     PacketType,
     PingType,
 };
+use crate::{Error as ProxyError, Result};
 
 pub(crate) const VERSION: i32 = 1;
 const HEADER_BYTES: usize = mem::size_of::<u16>() + mem::size_of::<u8>();
@@ -69,12 +69,12 @@ impl Challenge {
 
     pub(crate) fn decode(packet: &[u8]) -> Result<Self> {
         if packet.len() < Self::MIN_BYTES {
-            return Err(MalformedError::new("packet too short"));
+            return Err(ProxyError::malformed("packet too short"));
         }
 
         let size = u16::from_be_bytes([packet[0], packet[1]]) as usize;
         if size != packet.len() {
-            return Err(MalformedError::new("packet size mismatch"));
+            return Err(ProxyError::malformed("packet size mismatch"));
         }
 
         let challenge = packet[mem::size_of::<u16>()..].to_vec();
@@ -201,7 +201,7 @@ impl Auth {
 
     pub(crate) fn decode(packet: &[u8], identity: &dyn Identity) -> Result<Self> {
         if packet.len() < Self::BYTES {
-            return Err(MalformedError::new("packet too short"));
+            return Err(ProxyError::malformed("packet too short"));
         }
 
         let mut pos = HEADER_BYTES;
@@ -211,10 +211,10 @@ impl Auth {
         let cipher = &packet[pos..];
         let secret = identity
             .decrypt(&device_id, cipher)
-            .map_err(|e| MalformedError::new(format!("failed to decrypt packet: {e}")))?;
+            .map_err(|e| ProxyError::malformed(format!("failed to decrypt packet: {e}")))?;
 
         if secret.len() < Self::SECRET_BYTES {
-            return Err(MalformedError::new("AUTH payload too short"));
+            return Err(ProxyError::malformed("AUTH payload too short"));
         }
 
         let mut pos = 0;
@@ -356,16 +356,16 @@ impl AuthAck {
 
     pub(crate) fn decode(packet: &[u8], crypto_context: &CryptoContext) -> Result<Self> {
         if packet.len() < Self::MIN_BYTES {
-            return Err(MalformedError::new("packet too short"));
+            return Err(ProxyError::malformed("packet too short"));
         }
 
         let cipher = &packet[HEADER_BYTES..];
         let secret = crypto_context
             .decrypt(cipher)
-            .map_err(|e| MalformedError::new(format!("failed to decrypt packet: {e}")))?;
+            .map_err(|e| ProxyError::malformed(format!("failed to decrypt packet: {e}")))?;
 
         if secret.len() < Self::MIN_SECRET_BYTES {
-            return Err(MalformedError::new("AUTH_ACK payload too short"));
+            return Err(ProxyError::malformed("AUTH_ACK payload too short"));
         }
 
         let mut pos = 0;
@@ -382,22 +382,22 @@ impl AuthAck {
         let mut endpoint = None;
         if secret[pos] != 0 {
             let end = find_terminator(&secret, pos)
-                .ok_or_else(|| MalformedError::new("missing null terminator for the endpoint"))?;
+                .ok_or_else(|| ProxyError::malformed("missing null terminator for the endpoint"))?;
             endpoint = Some(String::from_utf8_lossy(&secret[pos..end]).into_owned());
             pos = end + 1;
         }
-        let endpoint = endpoint.ok_or_else(|| MalformedError::new("missing endpoint"))?;
+        let endpoint = endpoint.ok_or_else(|| ProxyError::malformed("missing endpoint"))?;
 
         let mut named_endpoint = None;
         if pos < secret.len() && secret[pos] != 0 {
             let end = find_terminator(&secret, pos).ok_or_else(|| {
-                MalformedError::new("missing null terminator for the named endpoint")
+                ProxyError::malformed("missing null terminator for the named endpoint")
             })?;
             named_endpoint = Some(String::from_utf8_lossy(&secret[pos..end]).into_owned());
         }
 
         if name_access && named_endpoint.is_none() {
-            return Err(MalformedError::new("missing named endpoint"));
+            return Err(ProxyError::malformed("missing named endpoint"));
         }
 
         Ok(Self {
@@ -492,7 +492,7 @@ impl Attach {
 
     pub(crate) fn decode(packet: &[u8], identity: &dyn Identity) -> Result<Self> {
         if packet.len() < Self::BYTES {
-            return Err(MalformedError::new("packet too short"));
+            return Err(ProxyError::malformed("packet too short"));
         }
 
         let mut pos = HEADER_BYTES;
@@ -502,10 +502,10 @@ impl Attach {
         let cipher = &packet[pos..];
         let secret = identity
             .decrypt(&device_id, cipher)
-            .map_err(|e| MalformedError::new(format!("failed to decrypt packet: {e}")))?;
+            .map_err(|e| ProxyError::malformed(format!("failed to decrypt packet: {e}")))?;
 
         if secret.len() < Self::SECRET_BYTES {
-            return Err(MalformedError::new("ATTACH payload too short"));
+            return Err(ProxyError::malformed("ATTACH payload too short"));
         }
 
         let mut pos = 0;
@@ -635,16 +635,16 @@ impl Connect {
 
     pub(crate) fn decode(packet: &[u8], crypto_context: &CryptoContext) -> Result<Self> {
         if packet.len() < Self::BYTES {
-            return Err(MalformedError::new("packet too short"));
+            return Err(ProxyError::malformed("packet too short"));
         }
 
         let cipher = &packet[HEADER_BYTES..];
         let secret = crypto_context
             .decrypt(cipher)
-            .map_err(|e| MalformedError::new(format!("failed to decrypt packet: {e}")))?;
+            .map_err(|e| ProxyError::malformed(format!("failed to decrypt packet: {e}")))?;
 
         if secret.len() < Self::SECRET_BYTES {
-            return Err(MalformedError::new("CONNECT payload too short"));
+            return Err(ProxyError::malformed("CONNECT payload too short"));
         }
 
         let mut pos = 0;
@@ -654,7 +654,7 @@ impl Connect {
         let addr_len = secret[pos] as usize;
         pos += 1;
         if addr_len > secret.len() - pos {
-            return Err(MalformedError::new("invalid address length"));
+            return Err(ProxyError::malformed("invalid address length"));
         }
 
         let address = match addr_len {
@@ -670,7 +670,7 @@ impl Connect {
                 IpAddr::V6(Ipv6Addr::from(octets))
             }
             _ => {
-                return Err(MalformedError::new(format!(
+                return Err(ProxyError::malformed(format!(
                     "invalid address length: {addr_len}"
                 )))
             }
@@ -716,7 +716,7 @@ impl ConnectAck {
 
     pub(crate) fn decode(packet: &[u8]) -> Result<Self> {
         if packet.len() < Self::BYTES {
-            return Err(MalformedError::new("packet too short"));
+            return Err(ProxyError::malformed("packet too short"));
         }
         let succeeded = (packet[HEADER_BYTES] & 0x01) != 0;
         Ok(Self { succeeded })
@@ -787,13 +787,13 @@ impl Data {
 
     pub(crate) fn decode(packet: &[u8], crypto_context: &CryptoContext) -> Result<Self> {
         if packet.len() < Self::MIN_BYTES {
-            return Err(MalformedError::new("packet too short"));
+            return Err(ProxyError::malformed("packet too short"));
         }
 
         let cipher = &packet[HEADER_BYTES..];
         let data = crypto_context
             .decrypt(cipher)
-            .map_err(|e| MalformedError::new(format!("failed to decrypt packet: {e}")))?;
+            .map_err(|e| ProxyError::malformed(format!("failed to decrypt packet: {e}")))?;
 
         Ok(Self { data })
     }
@@ -854,16 +854,16 @@ impl Error {
 
     pub(crate) fn decode(packet: &[u8], crypto_context: &CryptoContext) -> Result<Self> {
         if packet.len() < Self::MIN_BYTES {
-            return Err(MalformedError::new("packet too short"));
+            return Err(ProxyError::malformed("packet too short"));
         }
 
         let cipher = &packet[HEADER_BYTES..];
         let secret = crypto_context
             .decrypt(cipher)
-            .map_err(|e| MalformedError::new(format!("failed to decrypt packet: {e}")))?;
+            .map_err(|e| ProxyError::malformed(format!("failed to decrypt packet: {e}")))?;
 
         if secret.len() < Self::MIN_SECRET_BYTES {
-            return Err(MalformedError::new("ERROR payload too short"));
+            return Err(ProxyError::malformed("ERROR payload too short"));
         }
 
         let mut pos = 0;
@@ -873,7 +873,7 @@ impl Error {
         let mut message = None;
         if secret[pos] != 0 {
             let end = find_terminator(&secret, pos)
-                .ok_or_else(|| MalformedError::new("missing null terminator for the message"))?;
+                .ok_or_else(|| ProxyError::malformed("missing null terminator for the message"))?;
             message = Some(String::from_utf8_lossy(&secret[pos..end]).into_owned());
         }
 

@@ -40,7 +40,7 @@ mod device_registration;
 mod enrollment;
 mod enrollment_approval;
 mod enrollment_code;
-mod errors;
+mod error;
 mod feature;
 mod feature_filter;
 mod feature_update;
@@ -106,7 +106,7 @@ pub use {
     enrollment::{Enrollment, EnrollmentRecord, EnrollmentState},
     enrollment_approval::EnrollmentApproval,
     enrollment_code::EnrollmentCode,
-    errors::*,
+    error::{Error, Result},
     feature::Feature,
     feature_filter::FeatureFilter,
     feature_update::FeatureUpdate,
@@ -169,7 +169,7 @@ pub(crate) fn base64url(bytes: &[u8]) -> String {
 pub(crate) fn sign_nonce(
     key: &boson_api::signature::PrivateKey,
     nonce: &[u8],
-) -> Result<String, boson_api::Error> {
+) -> Result<String> {
     Ok(base64url(&key.sign(nonce)?))
 }
 
@@ -178,7 +178,7 @@ pub(crate) fn sign_device_authorization(
     key: &boson_api::signature::PrivateKey,
     device_id: &boson_api::Id,
     nonce: &[u8],
-) -> Result<String, boson_api::Error> {
+) -> Result<String> {
     let mut message = Vec::with_capacity(boson_api::Id::BYTES + nonce.len());
     message.extend_from_slice(device_id.as_bytes());
     message.extend_from_slice(nonce);

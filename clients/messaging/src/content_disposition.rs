@@ -26,11 +26,7 @@ use unicode_normalization::{
     char::is_combining_mark,
     UnicodeNormalization,
 };
-use boson_api::{
-    errors::ArgumentError,
-    Error,
-    Result,
-};
+use crate::{Error, Result};
 
 /// How message content should be presented.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,7 +40,7 @@ impl ContentDispositionType {
         match value {
             "inline" => Ok(Self::Inline),
             "attachment" => Ok(Self::Attachment),
-            _ => Err(ArgumentError::new(format!(
+            _ => Err(Error::invalid_input(format!(
                 "Invalid content disposition type: {value}"
             ))),
         }
@@ -243,11 +239,11 @@ fn decode_rfc5987(value: &str) -> Result<String> {
             rest.strip_prefix('\'').map(|encoded| (charset, encoded))
         )
         .ok_or_else(||
-            ArgumentError::new(format!("Invalid RFC 5987 content disposition: {value}"))
+            Error::invalid_input(format!("Invalid RFC 5987 content disposition: {value}"))
         )?;
 
     if !charset.eq_ignore_ascii_case("utf-8") {
-        return Err(ArgumentError::new(format!(
+        return Err(Error::invalid_input(format!(
             "Unsupported RFC 5987 charset: {charset}"
         )));
     }
@@ -258,14 +254,14 @@ fn decode_rfc5987(value: &str) -> Result<String> {
     while pos < bytes.len() {
         if bytes[pos] == b'%' {
             if pos + 2 >= bytes.len() {
-                return Err(ArgumentError::new(format!(
+                return Err(Error::invalid_input(format!(
                     "Invalid RFC 5987 content disposition: {value}"
                 )));
             }
             let hex = std::str::from_utf8(&bytes[pos + 1..pos + 3])
-                .map_err(|_| ArgumentError::new("Invalid RFC 5987 escape"))?;
+                .map_err(|_| Error::invalid_input("Invalid RFC 5987 escape"))?;
             decoded.push(u8::from_str_radix(hex, 16).map_err(|_| {
-                ArgumentError::new(format!("Invalid RFC 5987 content disposition: {value}"))
+                Error::invalid_input(format!("Invalid RFC 5987 content disposition: {value}"))
             })?);
             pos += 3;
         } else {
@@ -274,6 +270,6 @@ fn decode_rfc5987(value: &str) -> Result<String> {
         }
     }
     Ok(String::from_utf8(decoded).map_err(|_| {
-        ArgumentError::new(format!("Invalid RFC 5987 content disposition: {value}"))
+        Error::invalid_input(format!("Invalid RFC 5987 content disposition: {value}"))
     })?)
 }

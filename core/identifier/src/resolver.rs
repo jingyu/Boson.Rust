@@ -22,9 +22,12 @@ use std::{future::Future, time::SystemTime};
 
 use serde::{Deserialize, Serialize};
 
-use boson_api::{errors::ArgumentError, Id, Result};
+use boson_api::Id;
 
-use crate::date::{date, date_opt};
+use crate::{
+    date::{date, date_opt},
+    Error, Result,
+};
 
 use super::{w3c::DIDDocument, Card};
 
@@ -45,7 +48,7 @@ impl ResolutionStatus {
 }
 
 impl TryFrom<i32> for ResolutionStatus {
-    type Error = boson_api::Error;
+    type Error = Error;
 
     fn try_from(code: i32) -> Result<Self> {
         match code {
@@ -54,7 +57,7 @@ impl TryFrom<i32> for ResolutionStatus {
             -2 => Ok(Self::NotFound),
             -3 => Ok(Self::RepresentationNotSupported),
             -4 => Ok(Self::UnsupportedMethod),
-            _ => Err(ArgumentError::new(format!(
+            _ => Err(Error::invalid_input(format!(
                 "Invalid resolution status: {code}"
             ))),
         }

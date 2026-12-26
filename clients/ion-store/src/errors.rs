@@ -18,9 +18,133 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-use std::{error::Error, fmt};
+use std::{borrow::Cow, error::Error as StdError, fmt};
 
 use serde_json::Value;
+
+/// Result alias for Ion Store client operations.
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// Error returned by Ion Store client operations.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum Error {
+    /// Caller supplied an invalid URL, URI, option, header, key, or metadata value.
+    InvalidInput(Cow<'static, str>),
+    /// Client or runtime state prevented the operation (for example, closed client).
+    InvalidState(Cow<'static, str>),
+    /// Service error response, integrity mismatch, or encrypted stream failure.
+    Service(IonStoreError),
+    /// TLS setup or endpoint resolution failure.
+    Network(Cow<'static, str>),
+    /// Underlying HTTP transport error.
+    Http(reqwest::Error),
+    /// Underlying cryptographic operation failed.
+    Crypto(boson_crypto::Error),
+    /// JSON serialization or deserialization failed.
+    Json(serde_json::Error),
+    /// CBOR token serialization failed.
+    Cbor(serde_cbor::Error),
+    /// Local file I/O failed.
+    Io(std::io::Error),
+}
+
+impl Error {
+    /// Creates an [`Error::InvalidInput`] with a static or owned message.
+    pub fn invalid_input(message: impl Into<Cow<'static, str>>) -> Self {
+        Self::InvalidInput(message.into())
+    }
+
+    /// Creates an [`Error::InvalidState`] with a static or owned message.
+    pub fn invalid_state(message: impl Into<Cow<'static, str>>) -> Self {
+        Self::InvalidState(message.into())
+    }
+
+    /// Creates an [`Error::Network`] with a static or owned message.
+    pub fn network(message: impl Into<Cow<'static, str>>) -> Self {
+        Self::Network(message.into())
+    }
+
+    /// Returns the classified [`IonStoreError`] if this error originated from the service,
+    /// integrity verification, or payload decryption.
+    pub fn service(&self) -> Option<&IonStoreError> {
+        match self {
+            Self::Service(err) => Some(err),
+            _ => None,
+        }
+    }
+
+    /// Returns the [`ErrorKind`] when this error carries a classified [`IonStoreError`].
+    pub fn kind(&self) -> Option<ErrorKind> {
+        self.service().map(IonStoreError::kind)
+    }
+}
+
+impl From<IonStoreError> for Error {
+    fn from(error: IonStoreError) -> Self {
+        Self::Service(error)
+    }
+}
+
+impl From<reqwest::Error> for Error {
+    fn from(error: reqwest::Error) -> Self {
+        Self::Http(error)
+    }
+}
+
+impl From<boson_crypto::Error> for Error {
+    fn from(error: boson_crypto::Error) -> Self {
+        Self::Crypto(error)
+    }
+}
+
+impl From<serde_json::Error> for Error {
+    fn from(error: serde_json::Error) -> Self {
+        Self::Json(error)
+    }
+}
+
+impl From<serde_cbor::Error> for Error {
+    fn from(error: serde_cbor::Error) -> Self {
+        Self::Cbor(error)
+    }
+}
+
+impl From<std::io::Error> for Error {
+    fn from(error: std::io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidInput(msg) => f.write_str(msg),
+            Self::InvalidState(msg) => f.write_str(msg),
+            Self::Service(err) => fmt::Display::fmt(err, f),
+            Self::Network(msg) => f.write_str(msg),
+            Self::Http(err) => fmt::Display::fmt(err, f),
+            Self::Crypto(err) => fmt::Display::fmt(err, f),
+            Self::Json(err) => write!(f, "JSON error: {err}"),
+            Self::Cbor(err) => write!(f, "CBOR error: {err}"),
+            Self::Io(err) => fmt::Display::fmt(err, f),
+        }
+    }
+}
+
+impl StdError for Error {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        match self {
+            Self::Service(err) => Some(err),
+            Self::Http(err) => Some(err),
+            Self::Crypto(err) => Some(err),
+            Self::Json(err) => Some(err),
+            Self::Cbor(err) => Some(err),
+            Self::Io(err) => Some(err),
+            _ => None,
+        }
+    }
+}
 
 /// Sentinel HTTP status for client-side or transport errors.
 pub const NO_HTTP_STATUS: u16 = 0;
@@ -259,7 +383,7 @@ impl fmt::Display for IonStoreError {
     }
 }
 
-impl Error for IonStoreError {}
+impl StdError for IonStoreError {}
 
 /// Java-compatible names for Ion Store error categories.
 pub type IonStoreException = IonStoreError;

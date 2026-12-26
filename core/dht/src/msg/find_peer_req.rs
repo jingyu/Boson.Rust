@@ -21,16 +21,10 @@
 use std::fmt;
 use serde::{Deserialize, Serialize};
 
-use boson_api::{
-    errors::{Error, Result},
-    utils,
-    Id,
-};
-use crate::msg::lookup_req::{
-    Data as LookupData,
-    LookupRequest,
-    WANT4_MASK,
-    WANT6_MASK
+use boson_api::{utils, Id};
+use crate::{
+    msg::lookup_req::{Data as LookupData, LookupRequest, WANT4_MASK, WANT6_MASK},
+    Error, Result,
 };
 
 #[derive(Clone, Serialize, Deserialize)]

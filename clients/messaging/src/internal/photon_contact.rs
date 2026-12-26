@@ -29,12 +29,12 @@ use boson_api::{
     utils,
     Id,
     Identity,
-    Result,
 };
 use crate::{
     contact::{Contact, ContactType},
     ContactEditorHandler,
     ContactHandler,
+    Result,
 };
 use super::{
     ChannelInfo,

@@ -28,14 +28,12 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_cbor::Value;
 
-use boson_api::{
-    errors::ArgumentError,
-    Result,
-};
 use crate::{
     content_disposition::ContentDisposition,
     content_type::{self, ContentType},
+    Error,
     MessageContentHandler,
+    Result,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,7 +103,7 @@ impl MessageContentHandler for PhotonContent {
         Self: Sized,
     {
         serde_cbor::value::from_value(self.body.clone())
-            .map_err(|error| ArgumentError::new(error.to_string()))
+            .map_err(|error| Error::encoding(error.to_string()))
     }
 
     fn as_text(&self) -> Result<String> {
@@ -116,11 +114,11 @@ impl MessageContentHandler for PhotonContent {
             }
             (ContentFormat::Object, body) => {
                 let value: serde_json::Value = serde_cbor::value::from_value(body.clone())
-                    .map_err(|error| ArgumentError::new(error.to_string()))?;
+                    .map_err(|error| Error::encoding(error.to_string()))?;
                 serde_json::to_string(&value)
-                    .map_err(|error| ArgumentError::new(error.to_string()))
+                    .map_err(|error| Error::encoding(error.to_string()))
             }
-            _ => Err(ArgumentError::new(
+            _ => Err(Error::invalid_input(
                 "Message body does not match its format",
             )),
         }
@@ -131,8 +129,8 @@ impl MessageContentHandler for PhotonContent {
             (ContentFormat::Text, Value::Text(text)) => Ok(text.as_bytes().to_vec()),
             (ContentFormat::Binary, Value::Bytes(bytes)) => Ok(bytes.clone()),
             (ContentFormat::Object, body) => serde_cbor::to_vec(body)
-                .map_err(|error| ArgumentError::new(error.to_string())),
-            _ => Err(ArgumentError::new(
+                .map_err(|error| Error::encoding(error.to_string())),
+            _ => Err(Error::invalid_input(
                 "Message body does not match its format",
             )),
         }
@@ -143,11 +141,11 @@ impl MessageContentHandler for PhotonContent {
         Self: Sized,
     {
         if self.format != ContentFormat::Object {
-            return Err(ArgumentError::new(
+            return Err(Error::invalid_input(
                 "Message content is not an object"));
         }
         serde_cbor::value::from_value(self.body.clone())
-            .map_err(|error| ArgumentError::new(error.to_string()))
+            .map_err(|error| Error::encoding(error.to_string()))
     }
 
     fn as_list<T: DeserializeOwned>(&self) -> Result<Vec<T>>
@@ -184,7 +182,7 @@ impl PhotonContent {
             _ => false,
         };
         if !valid {
-            return Err(ArgumentError::new(
+            return Err(Error::invalid_input(
                 "Message body does not match its format",
             ));
         }
@@ -222,9 +220,9 @@ impl PhotonContent {
         object: &T,
     ) -> Result<Self> {
         let object = serde_json::to_value(object)
-            .map_err(|error| ArgumentError::new(error.to_string()))?;
+            .map_err(|error| Error::encoding(error.to_string()))?;
         let body = serde_cbor::value::to_value(object)
-            .map_err(|error| ArgumentError::new(error.to_string()))?;
+            .map_err(|error| Error::encoding(error.to_string()))?;
         Self::new(headers, ContentFormat::Object, body)
     }
 
@@ -260,7 +258,7 @@ impl PhotonContent {
 
     pub fn parse(data: &[u8]) -> Result<Self> {
         let content: Self = serde_cbor::from_slice(data)
-            .map_err(|error| ArgumentError::new(error.to_string()))?;
+            .map_err(|error| Error::encoding(error.to_string()))?;
         Self::new(content.headers, content.format, content.body)
     }
 

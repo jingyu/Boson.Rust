@@ -23,9 +23,9 @@ use std::collections::HashMap;
 use indexmap::IndexMap;
 use unicode_normalization::UnicodeNormalization;
 
-use boson_api::{errors::ArgumentError, CryptoIdentity, Identity, Result};
+use boson_api::{CryptoIdentity, Identity};
 
-use crate::{BosonIdentityObjectBuilder, Credential, Vouch};
+use crate::{BosonIdentityObjectBuilder, Credential, Error, Result, Vouch};
 
 pub struct VouchBuilder {
     identity: CryptoIdentity,
@@ -85,7 +85,7 @@ impl VouchBuilder {
         T: serde::Serialize,
     {
         if claims.is_empty() {
-            return Err(ArgumentError::new("Claims cannot be empty"));
+            return Err(Error::invalid_input("Claims cannot be empty"));
         }
 
         let credential = Credential::builder(self.identity.clone())
@@ -124,7 +124,7 @@ impl BosonIdentityObjectBuilder for VouchBuilder {
 
     fn build(&self) -> Result<Self::BosonIdentityObject> {
         if self.credentials.is_empty() {
-            return Err(ArgumentError::new("Credentials cannot be empty"));
+            return Err(Error::invalid_input("Credentials cannot be empty"));
         }
 
         let types = if self.types.is_empty() {

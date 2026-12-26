@@ -24,13 +24,9 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use boson_api::{Id, Result};
-use super::{
-    resolution_errors::ResolutionCacheError,
-    Card,
-    ResolutionCache,
-    ResolutionResult
-};
+use boson_api::Id;
+
+use super::{Card, Error, ResolutionCache, ResolutionResult, Result};
 
 pub struct FileSystemResolutionCache {
     dir: PathBuf,
@@ -41,7 +37,9 @@ impl FileSystemResolutionCache {
     pub fn new(path: &Path, expiration_secs: u64) -> Result<Self> {
         fs::create_dir_all(path)?;
         if !path.is_dir() {
-            return Err(ResolutionCacheError::new("resolution cache path is not a directory").into());
+            return Err(Error::invalid_input(
+                "resolution cache path is not a directory",
+            ));
         }
         Ok(Self {
             dir: path.to_path_buf(),

@@ -23,10 +23,11 @@ use std::fmt;
 use url::Url;
 
 use boson_api::{
-    errors::{ArgumentError, Result},
     signature::{KeyPair, PrivateKey},
     Id,
 };
+
+use crate::{Error, Result};
 
 #[derive(Clone)]
 pub struct Options {
@@ -49,14 +50,12 @@ impl fmt::Debug for Options {
 
 impl Options {
     pub fn new(service_url: impl AsRef<str>) -> Result<Self> {
-        let url = Url::parse(service_url.as_ref()).map_err(|error| {
-            ArgumentError::new(format!("Invalid Ion Store URL: {error}"))
-        })?;
+        let url = Url::parse(service_url.as_ref())
+            .map_err(|error| Error::invalid_input(format!("Invalid Ion Store URL: {error}")))?;
         if !matches!(url.scheme(), "http" | "https") {
-            return Err(ArgumentError::new(
+            return Err(Error::invalid_input(
                 "Ion Store URL must use http or https",
-            )
-            .into());
+            ));
         }
         Ok(Self {
             service_url: url,
@@ -135,13 +134,13 @@ impl Options {
 
     pub(crate) fn check_complete(&self) -> Result<()> {
         if self.service_peer_id.is_none() {
-            return Err(ArgumentError::new("servicePeerId must be set").into());
+            return Err(Error::invalid_input("servicePeerId must be set"));
         }
         if self.user_id.is_none() {
-            return Err(ArgumentError::new("user identity must be set").into());
+            return Err(Error::invalid_input("user identity must be set"));
         }
         if self.device_key.is_none() {
-            return Err(ArgumentError::new("deviceKey must be set").into());
+            return Err(Error::invalid_input("deviceKey must be set"));
         }
         Ok(())
     }

@@ -36,7 +36,6 @@ use tokio::sync;
 
 use boson_api::{
     CryptoContext,
-    Result,
     CryptoIdentity,
     Id,
     Identity,
@@ -45,6 +44,7 @@ use crate::{
     options::Options,
     ContactHandler,
     FriendRequestHandler,
+    Result,
 };
 use crate::client_listeners::ClientListeners;
 use crate::internal::{

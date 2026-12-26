@@ -24,20 +24,15 @@ use std::{
     sync::Arc,
 };
 
-use boson_api::{
-    errors::{
-        ArgumentError,
-        Result,
-        StateError,
-    },
-    Id,
-};
+use boson_api::Id;
 
 use crate::{
     content_type,
     ContentDisposition,
+    Error,
     Message,
     MessageListener,
+    Result,
     CONTENT_DISPOSITION_HEADER,
 };
 use crate::internal::PhotonContent;
@@ -128,15 +123,15 @@ impl MessageBuilderHandler for ClientMessageBuilder {
         Box::pin(async move {
             let recipient = self
                 .recipient
-                .ok_or_else(|| ArgumentError::new("Message recipient is required"))?;
+                .ok_or_else(|| Error::invalid_input("Message recipient is required"))?;
 
             if !self.body_set {
-                return Err(ArgumentError::new("Message content is required"));
+                return Err(Error::invalid_input("Message content is required"));
             }
 
             let sender = self
                 .verticle_tx
-                .ok_or_else(|| StateError::new("Messaging client is not running"))?;
+                .ok_or_else(|| Error::invalid_state("Messaging client is not running"))?;
 
             let mut content = self.content;
             if !content.headers_cbor().contains_key(content_type::HEADER_NAME) {
@@ -162,9 +157,9 @@ impl MessageBuilderHandler for ClientMessageBuilder {
                         promise,
                     ),
                 ))
-                .map_err(|_| StateError::new("Messaging verticle event channel closed"))?;
+                .map_err(|_| Error::invalid_state("Messaging verticle event channel closed"))?;
 
-            let message = future.await.map_err(StateError::new)?;
+            let message = future.await?;
             self.message_listener.on_sent(&message);
             Ok(message)
         })

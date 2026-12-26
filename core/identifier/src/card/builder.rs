@@ -23,15 +23,9 @@ use std::collections::HashMap;
 use indexmap::IndexMap;
 use serde_json::Map;
 
-use boson_api::{
-    errors::ArgumentError,
-    CryptoIdentity, Identity, Result,
-};
+use boson_api::{CryptoIdentity, Identity};
 
-use crate::{
-    card::Service,
-    BosonIdentityObjectBuilder, Card, Credential,
-};
+use crate::{card::Service, BosonIdentityObjectBuilder, Card, Credential, Error, Result};
 
 pub struct CardBuilder {
     identity: CryptoIdentity,
@@ -50,7 +44,7 @@ impl CardBuilder {
 
     pub fn with_credential(&mut self, credential: Credential) -> Result<&mut Self> {
         if credential.subject().id() != self.identity.id() {
-            return Err(ArgumentError::new(
+            return Err(Error::invalid_input(
                 "Credential subject does not match identity",
             ));
         }
@@ -66,7 +60,7 @@ impl CardBuilder {
         }
         for credential in &credentials {
             if credential.subject().id() != self.identity.id() {
-                return Err(ArgumentError::new(
+                return Err(Error::invalid_input(
                     "The subject of one Credential does not match identity",
                 ));
             }
@@ -89,7 +83,7 @@ impl CardBuilder {
         T: serde::Serialize,
     {
         if claims.is_empty() {
-            return Err(ArgumentError::new("Claims cannot be empty"));
+            return Err(Error::invalid_input("Claims cannot be empty"));
         }
         self.with_credential(
             Credential::builder(self.identity.clone())
@@ -111,7 +105,7 @@ impl CardBuilder {
         T: serde::Serialize,
     {
         if id.is_empty() || service_type.is_empty() || endpoint.is_empty() {
-            return Err(ArgumentError::new(
+            return Err(Error::invalid_input(
                 "Service id, type and endpoint cannot be empty",
             ));
         }
@@ -119,7 +113,7 @@ impl CardBuilder {
             .keys()
             .any(|key| matches!(*key, "id" | "t" | "e"))
         {
-            return Err(ArgumentError::new(
+            return Err(Error::invalid_input(
                 "Service properties must not contain reserved keys: id, t, e",
             ));
         }

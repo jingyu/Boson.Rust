@@ -25,15 +25,13 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
-use crate::errors::Result;
-
-pub struct Data<T> {
-    result: Option<Result<T>>,
+pub struct Data<T, E> {
+    result: Option<Result<T, E>>,
     waker: Option<Waker>,
     completed: bool,
 }
 
-impl<T> Data<T> {
+impl<T, E> Data<T, E> {
     fn new() -> Self {
         Self {
             result: None,
@@ -42,11 +40,11 @@ impl<T> Data<T> {
         }
     }
 
-    fn result(&mut self) -> Result<T> {
+    fn result(&mut self) -> Result<T, E> {
         self.result.take().unwrap()
     }
 
-    fn complete(&mut self, result: Result<T>) {
+    fn complete(&mut self, result: Result<T, E>) {
         self.result = Some(result);
         self.completed = true;
         if let Some(waker) = self.waker.take() {
@@ -64,23 +62,23 @@ impl<T> Data<T> {
     }
 }
 
-pub struct PromiseFuture<T>(Arc<Mutex<Data<T>>>);
+pub struct PromiseFuture<T, E>(Arc<Mutex<Data<T, E>>>);
 
-impl<T> Unpin for PromiseFuture<T> {}
-impl<T> Clone for PromiseFuture<T> {
-    fn clone(&self) -> PromiseFuture<T> {
+impl<T, E> Unpin for PromiseFuture<T, E> {}
+impl<T, E> Clone for PromiseFuture<T, E> {
+    fn clone(&self) -> PromiseFuture<T, E> {
         Self(self.0.clone())
     }
 }
 
-impl<T> From<&Promise<T>> for PromiseFuture<T> {
-    fn from(promise: &Promise<T>) -> Self {
+impl<T, E> From<&Promise<T, E>> for PromiseFuture<T, E> {
+    fn from(promise: &Promise<T, E>) -> Self {
         PromiseFuture(promise.result.clone())
     }
 }
 
-impl<T> Future for PromiseFuture<T> {
-    type Output = Result<T>;
+impl<T, E> Future for PromiseFuture<T, E> {
+    type Output = Result<T, E>;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let mut data = self.0.lock().unwrap();
@@ -94,28 +92,28 @@ impl<T> Future for PromiseFuture<T> {
 }
 
 #[derive(Clone)]
-pub struct Promise<T> {
-    result: Arc<Mutex<Data<T>>>,
+pub struct Promise<T, E> {
+    result: Arc<Mutex<Data<T, E>>>,
 }
 
-impl<T> Promise<T> {
+impl<T, E> Promise<T, E> {
     fn new() -> Self {
         Self {
-            result: Arc::new(Mutex::new(Data::<T>::new())),
+            result: Arc::new(Mutex::new(Data::<T, E>::new())),
         }
     }
 
-    fn future(&self) -> PromiseFuture<T> {
+    fn future(&self) -> PromiseFuture<T, E> {
         PromiseFuture(self.result.clone())
     }
 
-    pub fn pair() -> (Self, PromiseFuture<T>) {
+    pub fn pair() -> (Self, PromiseFuture<T, E>) {
         let promise = Self::new();
         let future = promise.future();
         (promise, future)
     }
 
-    pub fn complete(&self, result: Result<T>) {
+    pub fn complete(&self, result: Result<T, E>) {
         self.result.lock().unwrap().complete(result);
     }
 }

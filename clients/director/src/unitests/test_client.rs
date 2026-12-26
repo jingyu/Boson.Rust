@@ -285,11 +285,7 @@ async fn test_client_close_state() {
     assert!(client.is_closed());
 
     let result = client.fetch_node_id().await;
-    assert!(result.is_err());
-    assert!(result
-        .unwrap_err()
-        .downcast_ref::<boson_api::errors::StateError>()
-        .is_some());
+    assert!(matches!(result, Err(crate::Error::InvalidState(_))));
 }
 
 #[tokio::test]

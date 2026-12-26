@@ -30,7 +30,7 @@ use boson_api::{signature, CryptoIdentity, Id, Identity};
 use crate::{
     card::Service as CardService,
     w3c::{DIDDocument, VerifiableCredential, VerifiablePresentation},
-    Card, Credential, Vouch,
+    Card, Credential, Error, Vouch,
 };
 
 fn trimmed_now() -> SystemTime {
@@ -289,12 +289,17 @@ fn w3c_is_genuine_rejects_malformed_ids_and_invalid_proof_metadata() {
     vc_json["id"] = json!("not-a-did-url");
     let bad_id_vc = VerifiableCredential::parse(&vc_json.to_string()).unwrap();
     assert!(!bad_id_vc.is_genuine());
+    assert!(matches!(bad_id_vc.validate(), Err(Error::InvalidSignature(_))));
 
     // Wrong proofPurpose must be rejected by Proof::is_valid_for before signature check.
     let mut vc_json: Value = serde_json::from_str(&vc.to_string()).unwrap();
     vc_json["proof"]["proofPurpose"] = json!("capabilityInvocation");
     let bad_purpose_vc = VerifiableCredential::parse(&vc_json.to_string()).unwrap();
     assert!(!bad_purpose_vc.is_genuine());
+    assert!(matches!(
+        bad_purpose_vc.validate(),
+        Err(Error::InvalidSignature(_))
+    ));
 
     // Same for DIDDocument.
     let doc = DIDDocument::builder(identity.clone()).build().unwrap();
@@ -302,6 +307,10 @@ fn w3c_is_genuine_rejects_malformed_ids_and_invalid_proof_metadata() {
     doc_json["proof"]["proofPurpose"] = json!("capabilityDelegation");
     let bad_purpose_doc = DIDDocument::parse(&doc_json.to_string()).unwrap();
     assert!(!bad_purpose_doc.is_genuine());
+    assert!(matches!(
+        bad_purpose_doc.validate(),
+        Err(Error::InvalidSignature(_))
+    ));
 
     // Same for VerifiablePresentation with malformed id or wrong proofPurpose.
     let vp = VerifiablePresentation::builder(identity)
@@ -314,11 +323,16 @@ fn w3c_is_genuine_rejects_malformed_ids_and_invalid_proof_metadata() {
     vp_json["id"] = json!("not-a-did-url");
     let bad_id_vp = VerifiablePresentation::parse(&vp_json.to_string()).unwrap();
     assert!(!bad_id_vp.is_genuine());
+    assert!(matches!(bad_id_vp.validate(), Err(Error::InvalidSignature(_))));
 
     let mut vp_json: Value = serde_json::from_str(&vp.to_string()).unwrap();
     vp_json["proof"]["proofPurpose"] = json!("capabilityInvocation");
     let bad_purpose_vp = VerifiablePresentation::parse(&vp_json.to_string()).unwrap();
     assert!(!bad_purpose_vp.is_genuine());
+    assert!(matches!(
+        bad_purpose_vp.validate(),
+        Err(Error::InvalidSignature(_))
+    ));
 }
 
 #[test]

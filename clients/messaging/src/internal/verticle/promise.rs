@@ -23,10 +23,9 @@ use std::{
     pin::Pin,
     sync::{Arc, Mutex},
     task::{Context, Poll, Waker},
-    result::Result,
 };
 
-pub(crate) type PromiseResult<T> = Result<T, String>;
+pub(crate) type PromiseResult<T> = crate::Result<T>;
 
 pub struct Data<T> {
     result: Option<PromiseResult<T>>,

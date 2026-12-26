@@ -32,11 +32,7 @@ use serde::{
     Serialize,
     Serializer,
 };
-use crate::{
-    errors::{ArgumentError, Error, Result},
-    Id,
-    Network,
-};
+use crate::{ApiError, ApiResult, Id, Network};
 
 #[derive(Serialize, Deserialize)]
 #[serde(into = "NodeInfoRaw", try_from = "NodeInfoRaw")]
@@ -53,9 +49,9 @@ impl NodeInfo {
         Self::try_new(id, addr).expect("NodeInfo::new requires a non-zero port")
     }
 
-    pub fn try_new(id: Id, addr: SocketAddr) -> Result<Self> {
+    pub fn try_new(id: Id, addr: SocketAddr) -> ApiResult<Self> {
         if addr.port() == 0 {
-            return Err(ArgumentError::new("Invalid port: 0"));
+            return Err(ApiError::invalid_input("Invalid port: 0"));
         }
         let default_family = Network::from(&addr);
         let addrs = match default_family {
@@ -75,30 +71,32 @@ impl NodeInfo {
         id: Id,
         addr4: Option<SocketAddr>,
         addr6: Option<SocketAddr>,
-    ) -> Result<Self> {
+    ) -> ApiResult<Self> {
         if !(addr4.is_some() || addr6.is_some()) {
-            return Err(ArgumentError::new("At least one address must be specified"));
+            return Err(ApiError::invalid_input(
+                "At least one address must be specified",
+            ));
         }
         if let Some(addr) = addr4 {
             if !addr.is_ipv4() {
-                return Err(ArgumentError::new(format!(
+                return Err(ApiError::invalid_input(format!(
                     "Invalid IPv4 address: {}",
                     addr
                 )));
             }
             if addr.port() == 0 {
-                return Err(ArgumentError::new("Invalid port of IPv4 address: 0"));
+                return Err(ApiError::invalid_input("Invalid port of IPv4 address: 0"));
             }
         }
         if let Some(addr) = addr6 {
             if !addr.is_ipv6() {
-                return Err(ArgumentError::new(format!(
+                return Err(ApiError::invalid_input(format!(
                     "Invalid IPv6 address: {}",
                     addr
                 )));
             }
             if addr.port() == 0 {
-                return Err(ArgumentError::new("Invalid port of IPv6 address: 0"));
+                return Err(ApiError::invalid_input("Invalid port of IPv6 address: 0"));
             }
         }
 
@@ -118,14 +116,14 @@ impl NodeInfo {
     /// Returns a view of this node narrowed to a single protocol family,
     /// dropping any address of the other family.
     ///
-    pub fn narrow_down(&self, family: Network) -> Result<NodeInfo> {
+    pub fn narrow_down(&self, family: Network) -> ApiResult<NodeInfo> {
         let addr = match family {
             Network::IPv4 => self.addr4,
             Network::IPv6 => self.addr6,
         };
 
         let addr = addr.ok_or_else(|| {
-            ArgumentError::new(format!("No {} address is available", family))
+            ApiError::invalid_input(format!("No {} address is available", family))
         })?;
 
         if !self.has_multi_addresses() {
@@ -400,7 +398,7 @@ impl From<NodeInfo> for NodeInfoRaw {
 }
 
 impl TryFrom<NodeInfoRaw> for NodeInfo {
-    type Error = Error;
+    type Error = ApiError;
 
     fn try_from(s: NodeInfoRaw) -> StdResult<Self, Self::Error> {
         Self::with_addresses(

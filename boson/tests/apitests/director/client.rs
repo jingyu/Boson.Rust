@@ -19,11 +19,13 @@
 // SOFTWARE.
 
 use boson::director::{Client, Options, UserRegistration};
-use boson::{signature::KeyPair, Id, Result};
+use boson::{signature::KeyPair, Id};
 use crate::testenv;
 use std::net::SocketAddr;
 use std::time::Duration;
 use tokio::net::{TcpListener, TcpStream};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 const DEFAULT_DIRECTOR_SCHEME: &str = "https";
 const DEFAULT_DIRECTOR_HOST: &str = "127.0.0.1";

@@ -20,9 +20,9 @@
 
 use crate::{create_random_bytes, remove_working_path};
 use boson::{
-    core::{ImmutableBuilder as ValueBuilder, PeerBuilder, Result},
+    core::{ImmutableBuilder as ValueBuilder, PeerBuilder},
     cryptobox::{CryptoBox, Nonce},
-    dht::{KadNode, NodeOptions},
+    dht::{KadNode, NodeOptions, Result},
     signature, Identity, LookupOption, Node,
 };
 use serial_test::serial;

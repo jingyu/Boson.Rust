@@ -113,7 +113,10 @@ impl NodeError {
     }
 
     /// Wraps an already-boxed error under `kind` without double-boxing.
-    pub fn from_boxed(kind: NodeErrorKind, source: crate::Error) -> Self {
+    pub fn from_boxed(
+        kind: NodeErrorKind,
+        source: Box<dyn std::error::Error + Send + Sync + 'static>,
+    ) -> Self {
         Self {
             kind,
             message: None,
@@ -174,12 +177,35 @@ impl std::error::Error for NodeError {
     }
 }
 
+impl From<crate::ApiError> for NodeError {
+    fn from(err: crate::ApiError) -> Self {
+        let kind = match &err {
+            crate::ApiError::InvalidInput(_)
+            | crate::ApiError::InvalidState(_)
+            | crate::ApiError::BufferTooSmall { .. }
+            | crate::ApiError::DuplicateNonce
+            | crate::ApiError::InvalidSignature(_) => NodeErrorKind::InvalidInput,
+            crate::ApiError::Crypto(crypto_err) => match crypto_err {
+                boson_crypto::Error::InvalidLength { .. }
+                | boson_crypto::Error::InvalidLengthRange { .. }
+                | boson_crypto::Error::BufferTooSmall { .. }
+                | boson_crypto::Error::LengthOverflow
+                | boson_crypto::Error::InvalidEncoding(_)
+                | boson_crypto::Error::InvalidInput(_)
+                | boson_crypto::Error::KeyMismatch => NodeErrorKind::InvalidInput,
+                _ => NodeErrorKind::Other,
+            },
+            crate::ApiError::Json(_) => NodeErrorKind::Protocol,
+        };
+        NodeError::new(kind, err)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::error::Error as _;
 
     use super::*;
-    use crate::errors::NotImplemented;
 
     #[derive(Debug)]
     struct SampleError(&'static str);
@@ -216,10 +242,14 @@ mod tests {
 
         let boxed = NodeError::from_boxed(
             NodeErrorKind::Unsupported,
-            NotImplemented::new("not supported"),
+            Box::new(SampleError("not supported")),
         );
         assert_eq!(boxed.kind(), NodeErrorKind::Unsupported);
-        assert!(boxed.is::<NotImplemented>());
+        assert!(boxed.is::<SampleError>());
         assert_eq!(boxed.to_string(), "not supported");
+
+        let from_api = NodeError::from(crate::ApiError::invalid_input("bad id"));
+        assert_eq!(from_api.kind(), NodeErrorKind::InvalidInput);
+        assert!(from_api.is::<crate::ApiError>());
     }
 }

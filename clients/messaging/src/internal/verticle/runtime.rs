@@ -30,9 +30,7 @@ use tokio::{
     },
 };
 
-use boson_api::errors::Result;
-
-use crate::internal::engine::ClientEngine;
+use crate::{internal::engine::ClientEngine, Result};
 
 use super::{
     commands,

@@ -33,13 +33,12 @@ use tokio::{net::TcpStream, task, time};
 use super::{
     connection::ProxyConnection, connection_handler::ConnectionHandler,
     connection_registry::ConnectionRegistry, options::AnnouncePeerHandler,
-    verticle::VerticleOptions, LocalBoxHandler, LocalBoxTimerClient as TimerClient,
+    verticle::VerticleOptions, Error, LocalBoxHandler, LocalBoxTimerClient as TimerClient, Result,
 };
 use boson_api::{
     cryptobox, elapsed_ms,
-    errors::{ArgumentError, NetworkError, StateError},
     crypto_identity::CryptoIdentity,
-    signature, CryptoContext, Id, Identity, PeerBuilder, PeerInfo, Result,
+    signature, CryptoContext, Id, Identity, PeerBuilder, PeerInfo,
 };
 
 const PERIODIC_CHECK_INTERVAL: u64 = 15 * 1000; // 15 seconds
@@ -114,12 +113,12 @@ impl ProxySession {
             .to_socket_addrs()
             .map_err(|e| {
                 error!("Failed to resolve address '{rest}', network error: {e}");
-                ArgumentError::new(format!("Bad remote service address: {rest}"))
+                Error::invalid_input(format!("Bad remote service address: {rest}"))
             })?
             .next()
             .ok_or_else(|| {
                 error!("No valid address found for '{rest}', network error!!!");
-                NetworkError::new(format!("No valid address found for '{rest}'!"))
+                Error::network(format!("No valid address found for '{rest}'!"))
             })?;
 
         let device_kp = signature::KeyPair::from(options.device_key);
@@ -514,7 +513,7 @@ impl ProxySession {
         let borrowed_kp = self.client_session_keypair.borrow();
         let Some(kp) = borrowed_kp.as_ref() else {
             error!("Session INTERNAL ERROR: inconsistent state - client session keypair not initialized");
-            return Err(ArgumentError::new("Session not initialized"));
+            return Err(Error::invalid_state("Session not initialized"));
         };
 
         self.max_connections.set(max_connections);
@@ -788,7 +787,7 @@ impl ConnectionHandler for SessionConnectionHandler {
     fn connect_upstream(&self) -> LocalBoxFuture<'_, Result<TcpStream>> {
         let session = self.session.upgrade();
         Box::pin(async move {
-            let session = session.ok_or_else(|| StateError::new("proxy session is gone"))?;
+            let session = session.ok_or_else(|| Error::invalid_state("proxy session is gone"))?;
             session.connect_upstream().await
         })
     }

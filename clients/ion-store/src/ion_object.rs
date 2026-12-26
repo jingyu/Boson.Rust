@@ -27,10 +27,9 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use boson_api::{
-    errors::{ArgumentError, Result},
-    Id,
-};
+use boson_api::Id;
+
+use crate::{Error, Result};
 
 
 pub(crate) const ION_TTL: &str = "Ion-TTL";
@@ -137,30 +136,25 @@ impl IonObject {
             .find(|(key, _)| key.eq_ignore_ascii_case(ION_ENCRYPTION))
             .and_then(|(_, value)| value.as_str());
         let chunk_size = parse_encryption_descriptor(descriptor).map_err(|error| {
-            ArgumentError::new(format!(
+            Error::invalid_input(format!(
                 "Cannot determine the plaintext size of object {}: {error}",
                 self.id
             ))
         })?;
         plain_text_size(self.size, chunk_size).map_err(|error| {
-            ArgumentError::new(format!(
+            Error::invalid_input(format!(
                 "Cannot determine the plaintext size of object {}: {error}",
                 self.id
             ))
-            .into()
         })
     }
 
     pub fn from_json(value: &Value) -> Result<Self> {
-        serde_json::from_value(value.clone()).map_err(|error| {
-            ArgumentError::new(format!("Malformed Ion object metadata: {error}")).into()
-        })
+        Ok(serde_json::from_value(value.clone())?)
     }
 
     pub fn parse(json: &str) -> Result<Self> {
-        serde_json::from_str(json).map_err(|error| {
-            ArgumentError::new(format!("Malformed Ion object metadata: {error}")).into()
-        })
+        Ok(serde_json::from_str(json)?)
     }
 }
 

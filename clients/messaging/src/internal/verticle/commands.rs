@@ -27,8 +27,7 @@ use futures::{
     FutureExt,
     stream::FuturesUnordered,
 };
-use boson_api::errors::Result;
-use crate::internal::engine::ClientEngine;
+use crate::{internal::engine::ClientEngine, Result};
 use super::{
     promise::Promise,
     event::{Event, Body}
@@ -42,7 +41,7 @@ fn respond<T: 'static>(
     command: impl Future<Output = Result<T>> + 'static,
 ) {
     pending.push( async move {
-        promise.complete(command.await.map_err(|e| e.to_string()));
+        promise.complete(command.await);
     }.boxed_local());
 }
 

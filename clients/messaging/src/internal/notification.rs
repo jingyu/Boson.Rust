@@ -23,12 +23,12 @@ use serde::{Serialize, Deserialize};
 use boson_api::{
     utils,
     Id,
-    Result
 };
 use crate::{
-    errors::EncodingError,
+    Error,
     MessageOriginated,
-    SessionInfo
+    Result,
+    SessionInfo,
 };
 use super::{
     ChannelInfo,
@@ -108,7 +108,7 @@ impl Notification {
 
     pub(crate) fn parse(payload: &[u8]) -> Result<Self> {
         serde_cbor::from_slice(payload).map_err(|e|
-            EncodingError::new(&format!("deserializing notification error: {e}")).into()
+            Error::encoding(format!("deserializing notification error: {e}"))
         )
     }
 }

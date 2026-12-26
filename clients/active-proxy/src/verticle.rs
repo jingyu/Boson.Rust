@@ -25,7 +25,6 @@ use std::{
     net::SocketAddr,
     pin::Pin,
     rc::Rc,
-    result::Result as StdResult,
     thread::JoinHandle,
 };
 use tokio::{
@@ -39,14 +38,13 @@ type Pending = FuturesUnordered<Pin<Box<dyn Future<Output = ()>>>>;
 use super::{
     options::AnnouncePeerHandler,
     session::ProxySession,
+    Error,
     LocalBoxTimerClient as TimerClient,
     LocalBoxTimerCmd as TimerCmd,
     LocalBoxTimerManager as TimerManager,
+    Result,
 };
-use boson_api::{
-    errors::{Result, StateError},
-    signature, Id,
-};
+use boson_api::{signature, Id};
 
 pub(crate) struct VerticleClient {
     event_tx: mpsc::UnboundedSender<Event>,
@@ -55,10 +53,10 @@ pub(crate) struct VerticleClient {
 
 enum Event {
     Start {
-        complete: oneshot::Sender<StdResult<(), String>>,
+        complete: oneshot::Sender<Result<()>>,
     },
     Stop {
-        complete: oneshot::Sender<StdResult<(), String>>,
+        complete: oneshot::Sender<Result<()>>,
     },
 }
 
@@ -76,10 +74,9 @@ impl VerticleClient {
         let (tx, rx) = oneshot::channel();
         self.event_tx
             .send(Event::Start { complete: tx })
-            .map_err(|_| StateError::new("ActiveProxy verticle event channel closed"))?;
+            .map_err(|_| Error::invalid_state("ActiveProxy verticle event channel closed"))?;
         rx.await
-            .map_err(|_| StateError::new("ActiveProxy verticle startup channel closed"))?
-            .map_err(StateError::new)?;
+            .map_err(|_| Error::invalid_state("ActiveProxy verticle startup channel closed"))??;
 
         debug!("ActiveProxy verticle started");
         Ok(())
@@ -145,7 +142,7 @@ pub(crate) struct Verticle {
     timer_manager: TimerManager,
     event_rx: mpsc::UnboundedReceiver<Event>,
     tmr_rx: mpsc::UnboundedReceiver<TimerCmd>,
-    stop_ack: Option<oneshot::Sender<StdResult<(), String>>>,
+    stop_ack: Option<oneshot::Sender<Result<()>>>,
     quit: bool,
 }
 
@@ -171,7 +168,7 @@ impl Verticle {
                 pending.push(
                     async move {
                         let result = session.start().await;
-                        let _ = complete.send(result.map_err(|e| e.to_string()));
+                        let _ = complete.send(result);
                     }
                     .boxed_local(),
                 );
@@ -240,7 +237,7 @@ impl Verticle {
 // thread and the caller's executor is never blocked by session I/O.
 pub(crate) async fn deploy(options: VerticleOptions) -> Result<VerticleClient> {
     let (event_tx, event_rx) = mpsc::unbounded_channel::<Event>();
-    let (ready_tx, ready_rx) = oneshot::channel::<StdResult<(), String>>();
+    let (ready_tx, ready_rx) = oneshot::channel::<Result<()>>();
 
     let handle = std::thread::spawn(move || {
         let rt = match runtime::Builder::new_current_thread()
@@ -250,7 +247,7 @@ pub(crate) async fn deploy(options: VerticleOptions) -> Result<VerticleClient> {
         {
             Ok(rt) => rt,
             Err(e) => {
-                let _ = ready_tx.send(Err(format!("Failed to build ActiveProxy runtime: {e}")));
+                let _ = ready_tx.send(Err(Error::Io(e)));
                 return;
             }
         };
@@ -263,7 +260,7 @@ pub(crate) async fn deploy(options: VerticleOptions) -> Result<VerticleClient> {
                     v.run_loop().await;
                 }
                 Err(e) => {
-                    let _ = ready_tx.send(Err(e.to_string()));
+                    let _ = ready_tx.send(Err(e));
                 }
             }
         }));
@@ -271,11 +268,11 @@ pub(crate) async fn deploy(options: VerticleOptions) -> Result<VerticleClient> {
 
     match ready_rx.await {
         Ok(Ok(())) => Ok(VerticleClient::new(event_tx, handle)),
-        Ok(Err(msg)) => {
+        Ok(Err(err)) => {
             let _ = handle.join();
-            Err(StateError::new(msg))
+            Err(err)
         }
-        Err(_) => Err(StateError::new(
+        Err(_) => Err(Error::invalid_state(
             "ActiveProxy verticle startup channel closed",
         )),
     }

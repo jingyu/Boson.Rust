@@ -23,10 +23,11 @@ use crate::{
     dht_verticle::VerticleOptions,
     storage::{data_storage::DataStorage, sqlite_storage::SqliteStorage},
     token_manager::TokenManager,
+    Promise,
 };
 use boson_api::{
     ConnectionStatusListener, CryptoIdentity, Identity, LocalBoxTimerClient, LocalBoxTimerCmd,
-    Network, Promise,
+    Network,
 };
 use std::{
     rc::Rc,

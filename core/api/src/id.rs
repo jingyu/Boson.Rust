@@ -30,10 +30,7 @@ use serde::{
     Deserialize, Serialize,
 };
 
-use crate::{
-    cryptobox, signature,
-    errors::{ArgumentError, Error, Result},
-};
+use crate::{cryptobox, signature, ApiError, ApiResult};
 
 pub const DID_PREFIX: &str = "did:boson:";
 
@@ -61,9 +58,9 @@ impl Id {
         Id(input)
     }
 
-    pub fn try_from_bytes(input: &[u8]) -> Result<Self> {
+    pub fn try_from_bytes(input: &[u8]) -> ApiResult<Self> {
         if input.len() != Id::BYTES {
-            return Err(ArgumentError::new(format!(
+            return Err(ApiError::invalid_input(format!(
                 "Invalid bytes length {} for ID, expected length {}",
                 input.len(),
                 Id::BYTES
@@ -74,24 +71,24 @@ impl Id {
         Ok(Id(bytes))
     }
 
-    pub fn try_from_bytes_at(input: &[u8], offset: usize) -> Result<Self> {
+    pub fn try_from_bytes_at(input: &[u8], offset: usize) -> ApiResult<Self> {
         let end = offset
             .checked_add(Self::BYTES)
-            .ok_or_else(|| ArgumentError::new("ID byte offset is out of range"))?;
+            .ok_or_else(|| ApiError::invalid_input("ID byte offset is out of range"))?;
         let bytes = input
             .get(offset..end)
-            .ok_or_else(|| ArgumentError::new("ID byte offset is out of range"))?;
+            .ok_or_else(|| ApiError::invalid_input("ID byte offset is out of range"))?;
         Self::try_from_bytes(bytes)
     }
 
     /// Parses hexadecimal text with or without a `0x`/`0X` prefix.
-    pub fn try_from_hexstr(input: &str) -> Result<Self> {
+    pub fn try_from_hexstr(input: &str) -> ApiResult<Self> {
         let input = input
             .strip_prefix("0x")
             .or_else(|| input.strip_prefix("0X"))
             .unwrap_or(input);
         if input.len() != Self::BYTES * 2 {
-            return Err(ArgumentError::new(format!(
+            return Err(ApiError::invalid_input(format!(
                 "Hexadecimal string must represent exactly {} bytes",
                 Self::BYTES
             )));
@@ -99,13 +96,13 @@ impl Id {
 
         let mut bytes = [0u8; Id::BYTES];
         hex::decode_to_slice(input, &mut bytes[..])
-            .map_err(|e| ArgumentError::new(format!("Invalid hex format string: {e}")))?;
+            .map_err(|e| ApiError::invalid_input(format!("Invalid hex format string: {e}")))?;
         Ok(Id(bytes))
     }
 
-    pub fn try_from_base58(input: &str) -> Result<Self> {
+    pub fn try_from_base58(input: &str) -> ApiResult<Self> {
         if input.starts_with("0x") || input.starts_with("0X") {
-            return Err(ArgumentError::new(
+            return Err(ApiError::invalid_input(
                 "Base58 format strings must not have a '0x' prefix.",
             ));
         }
@@ -114,10 +111,10 @@ impl Id {
         let decoded_len = bs58::decode(input)
             .with_alphabet(bs58::Alphabet::DEFAULT)
             .onto(&mut bytes[..])
-            .map_err(|e| ArgumentError::new(format!("Invalid base58 format string: {e}")))?;
+            .map_err(|e| ApiError::invalid_input(format!("Invalid base58 format string: {e}")))?;
 
         if decoded_len != Id::BYTES {
-            return Err(ArgumentError::new(format!(
+            return Err(ApiError::invalid_input(format!(
                 "Invalid base58 byte length {decoded_len} for ID, expected {}",
                 Id::BYTES
             )));
@@ -126,9 +123,9 @@ impl Id {
     }
 
     //  Creates an id with the specified bit set to 1.
-    pub fn try_from_bit_at(index: usize) -> Result<Self> {
+    pub fn try_from_bit_at(index: usize) -> ApiResult<Self> {
         if index >= Id::BITS {
-            return Err(ArgumentError::new(format!(
+            return Err(ApiError::invalid_input(format!(
                 "Index {} is out of bounds for ID with {} bits",
                 index,
                 Id::BITS
@@ -199,7 +196,7 @@ impl Id {
 
     /// The X25519 public key converted from this id's Ed25519 key. Fails when the id is not a valid
     /// Ed25519 point, as any 32 bytes from the network may not be.
-    pub fn to_encryption_key(&self) -> Result<cryptobox::PublicKey> {
+    pub fn to_encryption_key(&self) -> ApiResult<cryptobox::PublicKey> {
         Ok(cryptobox::PublicKey::try_from(&self.to_signature_key())?)
     }
 
@@ -296,14 +293,14 @@ impl Id {
 
 impl Id {
     /// Reads an unsigned 32-bit big-endian integer at byte `offset`.
-    pub fn get_int(&self, offset: usize) -> Result<u32> {
+    pub fn get_int(&self, offset: usize) -> ApiResult<u32> {
         let end = offset
             .checked_add(4)
-            .ok_or_else(|| ArgumentError::new("ID integer offset is out of range"))?;
+            .ok_or_else(|| ApiError::invalid_input("ID integer offset is out of range"))?;
         let bytes = self
             .0
             .get(offset..end)
-            .ok_or_else(|| ArgumentError::new("ID integer offset is out of range"))?;
+            .ok_or_else(|| ApiError::invalid_input("ID integer offset is out of range"))?;
         Ok(u32::from_be_bytes(bytes.try_into().expect("four-byte slice")))
     }
 
@@ -320,9 +317,9 @@ impl Id {
     }
 
     /// Returns an id at `distance` bits from this one under the XOR metric.
-    pub fn get_id_by_distance(&self, distance: usize) -> Result<Self> {
+    pub fn get_id_by_distance(&self, distance: usize) -> ApiResult<Self> {
         if distance > Self::BITS {
-            return Err(ArgumentError::new(format!(
+            return Err(ApiError::invalid_input(format!(
                 "Distance must be in range [0, {}]",
                 Self::BITS
             )));
@@ -403,16 +400,16 @@ impl Id {
 
 // Create Id from a slice to the byte buffer
 impl TryFrom<&[u8]> for Id {
-    type Error = Error;
-    fn try_from(input: &[u8]) -> Result<Self> {
+    type Error = ApiError;
+    fn try_from(input: &[u8]) -> ApiResult<Self> {
         Id::try_from_bytes(input)
     }
 }
 
 // Create Id from a string (base58 or hex)
 impl TryFrom<&str> for Id {
-    type Error = Error;
-    fn try_from(value: &str) -> Result<Self> {
+    type Error = ApiError;
+    fn try_from(value: &str) -> ApiResult<Self> {
         if let Some(value) = value.strip_prefix(DID_PREFIX) {
             return Self::try_from_base58(value);
         } else if value.starts_with("0x") || value.starts_with("0X") {
@@ -424,8 +421,8 @@ impl TryFrom<&str> for Id {
 }
 
 impl str::FromStr for Id {
-    type Err = Error;
-    fn from_str(str: &str) -> Result<Self> {
+    type Err = ApiError;
+    fn from_str(str: &str) -> ApiResult<Self> {
         TryFrom::try_from(str)
     }
 }

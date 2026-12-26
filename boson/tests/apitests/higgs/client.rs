@@ -25,10 +25,13 @@ use std::{future::Future, str::FromStr, time::Duration};
 use boson::{
     higgs::{HiggsError, HiggsNode, Options},
     signature::KeyPair,
-    ConnectionStatusListener, CryptoIdentity, EncryptedBuilder, Error, Id, Identity,
-    ImmutableBuilder, LookupOption, Node, NodeError, NodeErrorKind, NodeInfo, PeerInfo, Result,
+    ConnectionStatusListener, CryptoIdentity, EncryptedBuilder, Id, Identity,
+    ImmutableBuilder, LookupOption, Node, NodeError, NodeErrorKind, NodeInfo, PeerInfo,
     SignedBuilder, SubscriptionListener,
 };
+
+type Error = Box<dyn std::error::Error + Send + Sync>;
+type Result<T> = std::result::Result<T, Error>;
 use serial_test::serial;
 use tokio::{
     sync::watch,

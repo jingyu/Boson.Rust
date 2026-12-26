@@ -22,10 +22,7 @@ use base64::Engine as _;
 use std::fmt;
 
 use crate::*;
-use boson_api::{
-    cryptobox,
-    errors::{ArgumentError, Result},
-};
+use boson_api::cryptobox;
 
 /// Code shown to a user to approve a new device.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,20 +48,20 @@ impl PairingCode {
         {
             let (registration_id, encoded_key) = rest
                 .split_once(':')
-                .ok_or_else(|| ArgumentError::new("Not a pairing code"))?;
+                .ok_or_else(|| Error::invalid_input("Not a pairing code"))?;
             (registration_id.to_owned(), encoded_key)
         } else if let Some(rest) = text.strip_prefix("bosonpair:1:") {
             let (registration_id, encoded_key) = rest
                 .split_once(':')
-                .ok_or_else(|| ArgumentError::new("Not a pairing code"))?;
+                .ok_or_else(|| Error::invalid_input("Not a pairing code"))?;
             (registration_id.to_owned(), encoded_key)
         } else {
-            return Err(ArgumentError::new("Not a pairing code").into());
+            return Err(Error::invalid_input("Not a pairing code"));
         };
         let public_key =
-            decode_b64url(encoded_key).map_err(|_| ArgumentError::new("Not a pairing code"))?;
+            decode_b64url(encoded_key).map_err(|_| Error::invalid_input("Not a pairing code"))?;
         cryptobox::PublicKey::try_from(public_key.as_slice())
-            .map_err(|_| ArgumentError::new("Not a pairing code"))?;
+            .map_err(|_| Error::invalid_input("Not a pairing code"))?;
         Ok(Self {
             registration_id,
             public_key,
@@ -100,5 +97,5 @@ impl fmt::Display for PairingCode {
 fn decode_b64url(value: &str) -> Result<Vec<u8>> {
     base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(value.trim_end_matches('='))
-        .map_err(|error| ArgumentError::new(format!("Invalid base64url data: {error}")).into())
+        .map_err(|error| Error::invalid_input(format!("Invalid base64url data: {error}")))
 }

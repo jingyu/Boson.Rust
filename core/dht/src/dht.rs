@@ -38,10 +38,9 @@ use boson_api::{
     EasyHandler,
     LocalBoxHandler,
     LocalBoxTimerClient as TimerClient,
-    errors::{Result, StateError},
     crypto_identity::CryptoIdentity,
     identity::Identity,
-    Id, LookupOption, Network, NodeInfo, PeerInfo, Promise, Value,
+    Id, LookupOption, Network, NodeInfo, PeerInfo, Value,
 };
 use crate::{
     dht_verticle::VerticleOptions,
@@ -79,6 +78,7 @@ use crate::{
     },
     token_manager::TokenManager,
     utils::{is_any_unicast, is_bogon},
+    Error, Promise, Result,
 };
 
 /// Who a request came from, detached from the message so replies can be sent later.
@@ -522,7 +522,7 @@ impl DHT {
 
     pub(crate) async fn start(self: &Rc<Self>, promise: Promise<()>) {
         if self.is_running() {
-            promise.complete(Err(StateError::new("DHT is already running.")));
+            promise.complete(Err(Error::invalid_state("DHT is already running.")));
             return;
         }
 

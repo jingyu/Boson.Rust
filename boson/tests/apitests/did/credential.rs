@@ -192,7 +192,10 @@ mod tests {
         assert!(!cred.self_issued());
         assert!(!cred.is_valid());
         assert!(cred.is_genuine());
-        assert!(cred.validate().is_err());
+        assert!(matches!(
+            cred.validate(),
+            Err(boson::identifier::Error::NotYetValid)
+        ));
 
         let json = serde_json::to_string(&cred).unwrap();
         println!("Credential JSON: {}", json);
@@ -226,7 +229,10 @@ mod tests {
         assert!(cred.self_issued());
         assert!(!cred.is_valid());
         assert!(cred.is_genuine());
-        assert!(cred.validate().is_err());
+        assert!(matches!(
+            cred.validate(),
+            Err(boson::identifier::Error::Expired)
+        ));
 
         let json = serde_json::to_string(&cred).unwrap();
         println!("Credential JSON: {}", json);

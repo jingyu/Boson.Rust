@@ -29,19 +29,14 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use boson_api::{
-    errors::{
-        ArgumentError, BeforeValidPeriodError, ExpiredError, Result, SignatureError,
-    },
-    utils, CryptoIdentity, Error, Id,
-};
+use boson_api::{utils, CryptoIdentity, Id};
 
 use crate::{
     date::date_opt,
     did_constants as constants,
     proof::{Proof, ProofPurpose, ProofType},
     w3c::VerifiableCredentialBuilder as VCBuilder,
-    Credential, DIDUrl, VerificationMethod,
+    Credential, DIDUrl, Error, Result, VerificationMethod,
 };
 
 #[derive(Debug, Clone, Eq, Serialize, Deserialize)]
@@ -315,16 +310,16 @@ impl VerifiableCredential {
     pub fn validate(&self) -> Result<()> {
         let now = SystemTime::now();
         if self.valid_from.is_some_and(|value| now < value) {
-            return Err(BeforeValidPeriodError::new("VC is not yet valid"));
+            return Err(Error::NotYetValid);
         }
         if self.valid_until.is_some_and(|value| now > value) {
-            return Err(ExpiredError::new("VC has expired"));
+            return Err(Error::Expired);
         }
 
         if self.is_genuine() {
             Ok(())
         } else {
-            Err(SignatureError::new("VC signature is not valid"))
+            Err(Error::invalid_signature("VC signature is not valid"))
         }
     }
 
@@ -379,15 +374,11 @@ impl VerifiableCredential {
     }
 
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
-        serde_cbor::to_vec(self).map_err(|error| {
-            ArgumentError::new(format!("Failed to encode VerifiableCredential: {error}"))
-        })
+        Ok(serde_cbor::to_vec(self)?)
     }
 
     pub fn to_pretty_string(&self) -> Result<String> {
-        serde_json::to_string_pretty(self).map_err(|error| {
-            ArgumentError::new(format!("Failed to encode VerifiableCredential: {error}"))
-        })
+        Ok(serde_json::to_string_pretty(self)?)
     }
 
     pub fn builder(issuer: CryptoIdentity) -> VCBuilder {
@@ -399,8 +390,7 @@ impl TryFrom<&str> for VerifiableCredential {
     type Error = Error;
 
     fn try_from(data: &str) -> Result<Self> {
-        serde_json::from_str(data)
-            .map_err(|e| ArgumentError::new(format!("Failed to parse VC from string: {}", e)))
+        Ok(serde_json::from_str(data)?)
     }
 }
 
@@ -408,8 +398,7 @@ impl FromStr for VerifiableCredential {
     type Err = Error;
 
     fn from_str(s: &str) -> Result<Self> {
-        serde_json::from_str(s)
-            .map_err(|e| ArgumentError::new(format!("Failed to parse VC from string: {}", e)))
+        Self::try_from(s)
     }
 }
 
@@ -417,8 +406,7 @@ impl TryFrom<&[u8]> for VerifiableCredential {
     type Error = Error;
 
     fn try_from(data: &[u8]) -> Result<Self> {
-        serde_cbor::from_slice(data)
-            .map_err(|e| ArgumentError::new(format!("Failed to parse VC from bytes: {}", e)))
+        Ok(serde_cbor::from_slice(data)?)
     }
 }
 

@@ -31,18 +31,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use url::Url;
 
-use boson_api::{
-    errors::{ArgumentError, Error, MalformedError, NetworkError, Result, StateError},
-    signature::KeyPair,
-    Id,
-};
+use boson_api::{signature::KeyPair, Id};
 
-use crate::errors::{
-    ConflictError, ForbiddenError, InvalidRequestError, NotEnabledError, NotFoundError,
-    PassphraseRequiredError, ProfileChangedError, RateLimitError, ServerError, ServiceBusyError,
-    UnauthorizedError,
-};
-use crate::{AuthSession, LinkedIdentity, OAuthOptions};
+use crate::{AuthSession, Error, LinkedIdentity, OAuthOptions, Result};
 
 const API_PREFIX: &str = "api/v1/auth";
 
@@ -65,7 +56,7 @@ impl fmt::Debug for OAuthClient {
 impl OAuthClient {
     pub fn new(options: OAuthOptions) -> Result<Self> {
         if options.session_token().trim().is_empty() {
-            return Err(ArgumentError::new("sessionToken must be set").into());
+            return Err(Error::invalid_input("sessionToken must be set"));
         }
         let mut base_url = options.director_url().clone();
         let path = base_url.path().trim_end_matches('/');
@@ -83,12 +74,10 @@ impl OAuthClient {
             builder = builder.danger_accept_invalid_certs(true);
         } else if let Some(node_id) = options.node_id() {
             let tls = boson_http::tls::client_config(node_id)
-                .map_err(|error| NetworkError::new(format!("TLS setup failed: {error}")))?;
+                .map_err(|error| Error::network(format!("TLS setup failed: {error}")))?;
             builder = builder.tls_backend_preconfigured(tls);
         }
-        let client = builder
-            .build()
-            .map_err(|error| NetworkError::new(error.to_string()))?;
+        let client = builder.build()?;
 
         Ok(Self {
             client,
@@ -133,7 +122,7 @@ impl OAuthClient {
 
     fn check_open(&self) -> Result<()> {
         if self.is_closed() {
-            Err(StateError::new("OAuth client is closed").into())
+            Err(Error::invalid_state("OAuth client is closed"))
         } else {
             Ok(())
         }
@@ -142,7 +131,7 @@ impl OAuthClient {
     fn url(&self, path: &str) -> Result<Url> {
         self.base_url
             .join(path.trim_start_matches('/'))
-            .map_err(|error| NetworkError::new(error.to_string()).into())
+            .map_err(|error| Error::network(error.to_string()))
     }
 
     async fn request(
@@ -160,10 +149,7 @@ impl OAuthClient {
         if let Some(body) = body {
             request = request.json(&body);
         }
-        let response = request
-            .send()
-            .await
-            .map_err(|error| NetworkError::new(error.to_string()))?;
+        let response = request.send().await?;
         if response.status().is_success() {
             Ok(response)
         } else {
@@ -179,7 +165,7 @@ impl OAuthClient {
         response
             .json::<AuthSession>()
             .await
-            .map_err(|error| MalformedError::new(error.to_string()).into())
+            .map_err(|error| Error::malformed(error.to_string()))
     }
 
     pub async fn bind_user_identity(
@@ -193,18 +179,15 @@ impl OAuthClient {
         let nonce_value: Value = nonce_response
             .json()
             .await
-            .map_err(|error| MalformedError::new(error.to_string()))?;
+            .map_err(|error| Error::malformed(error.to_string()))?;
         let nonce_text = nonce_value
             .get("nonce")
             .and_then(Value::as_str)
-            .ok_or_else(|| MalformedError::new("missing 'nonce'"))?;
+            .ok_or_else(|| Error::malformed("missing 'nonce'"))?;
         let nonce = bs58::decode(nonce_text)
             .into_vec()
-            .map_err(|error| MalformedError::new(format!("invalid nonce: {error}")))?;
-        let signature = user_key
-            .private_key()
-            .sign(&nonce)
-            .map_err(|error| MalformedError::new(error.to_string()))?;
+            .map_err(|error| Error::malformed(format!("invalid nonce: {error}")))?;
+        let signature = user_key.private_key().sign(&nonce)?;
         let mut body = json!({
             "publicKey": bs58::encode(user_key.public_key().as_bytes()).into_string(),
             "signature": bs58::encode(signature).into_string(),
@@ -218,17 +201,17 @@ impl OAuthClient {
         let value: Value = response
             .json()
             .await
-            .map_err(|error| MalformedError::new(error.to_string()))?;
+            .map_err(|error| Error::malformed(error.to_string()))?;
         let user_id = value
             .get("userId")
             .and_then(Value::as_str)
-            .ok_or_else(|| MalformedError::new("missing 'userId'"))?
+            .ok_or_else(|| Error::malformed("missing 'userId'"))?
             .parse::<Id>()
-            .map_err(|error| MalformedError::new(format!("invalid userId: {error}")))?;
+            .map_err(|error| Error::malformed(format!("invalid userId: {error}")))?;
         let token = value
             .get("token")
             .and_then(Value::as_str)
-            .ok_or_else(|| MalformedError::new("missing 'token'"))?
+            .ok_or_else(|| Error::malformed("missing 'token'"))?
             .to_owned();
         self.set_session_token(token);
         Ok(user_id)
@@ -239,11 +222,11 @@ impl OAuthClient {
         let value: Value = response
             .json()
             .await
-            .map_err(|error| MalformedError::new(error.to_string()))?;
+            .map_err(|error| Error::malformed(error.to_string()))?;
         let token = value
             .get("token")
             .and_then(Value::as_str)
-            .ok_or_else(|| MalformedError::new("missing 'token'"))?
+            .ok_or_else(|| Error::malformed("missing 'token'"))?
             .to_owned();
         self.set_session_token(token.clone());
         Ok(token)
@@ -259,7 +242,7 @@ impl OAuthClient {
         let identities: Identities = response
             .json()
             .await
-            .map_err(|error| MalformedError::new(error.to_string()))?;
+            .map_err(|error| Error::malformed(error.to_string()))?;
         Ok(identities.identities)
     }
 
@@ -306,16 +289,16 @@ fn parse_error_message(text: &str) -> String {
 
 fn response_error(status: u16, message: String) -> Error {
     match status {
-        400 => InvalidRequestError::new(message),
-        401 => UnauthorizedError::new(message),
-        403 => ForbiddenError::new(message),
-        404 => NotFoundError::new(message),
-        406 => NotEnabledError::new(status, message),
-        409 => ConflictError::new(message),
-        412 => ProfileChangedError::new(message),
-        428 => PassphraseRequiredError::new(message),
-        429 => RateLimitError::new(message),
-        503 => ServiceBusyError::new(message),
-        _ => ServerError::new(status, message),
+        400 => Error::InvalidRequest(message),
+        401 => Error::Unauthorized(message),
+        403 => Error::Forbidden(message),
+        404 => Error::NotFound(message),
+        406 => Error::NotEnabled { status, message },
+        409 => Error::Conflict(message),
+        412 => Error::ProfileChanged(message),
+        428 => Error::PassphraseRequired(message),
+        429 => Error::RateLimited(message),
+        503 => Error::ServiceBusy(message),
+        _ => Error::Server { status, message },
     }
 }

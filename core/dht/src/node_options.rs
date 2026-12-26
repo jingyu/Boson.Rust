@@ -19,7 +19,6 @@
 // SOFTWARE.
 
 use boson_api::{
-    errors::{ArgumentError, Error, IOError, Result},
     signature::{KeyPair, PrivateKey},
     NodeInfo,
 };
@@ -27,6 +26,8 @@ use log::LevelFilter;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::{env, fmt, fs, net::SocketAddr};
+
+use crate::{Error, Result};
 
 pub const DEFAULT_DHT_PORT: u16 = 39001;
 
@@ -72,9 +73,7 @@ impl NodeOptions {
 
     pub fn parse(yaml: impl AsRef<str>) -> Result<Self> {
         let expanded_yaml = expand_environ_vars(yaml.as_ref())?;
-        serde_yaml::from_str::<SerdeNodeOptions>(&expanded_yaml)
-            .map_err(|e| ArgumentError::new(format!("invalid YAML format: {e}")))?
-            .try_into()
+        serde_yaml::from_str::<SerdeNodeOptions>(&expanded_yaml)?.try_into()
     }
 
     pub fn read(yaml: impl AsRef<str>) -> Result<Self> {
@@ -82,12 +81,7 @@ impl NodeOptions {
     }
 
     pub fn load(path: impl AsRef<Path>) -> Result<Self> {
-        let yaml = fs::read_to_string(path.as_ref()).map_err(|e| {
-            IOError::new(format!(
-                "Reading config {} failed: {e}",
-                path.as_ref().display()
-            ))
-        })?;
+        let yaml = fs::read_to_string(path.as_ref())?;
         Self::parse(&yaml)
     }
 
@@ -166,7 +160,9 @@ impl NodeOptions {
 
     pub fn check_completeness(&self) -> Result<()> {
         if self.host4.is_none() && self.host6.is_none() {
-            return Err(IOError::new("At least one of host4 or host6 must be set"));
+            return Err(Error::invalid_input(
+                "At least one of host4 or host6 must be set",
+            ));
         }
         Ok(())
     }
@@ -317,14 +313,14 @@ impl TryFrom<SerdeNodeOptions> for NodeOptions {
 struct SerdeNodeEntry(boson_api::Id, String, u16);
 
 impl TryFrom<SerdeNodeEntry> for NodeInfo {
-    type Error = boson_api::Error;
+    type Error = Error;
 
     fn try_from(value: SerdeNodeEntry) -> Result<Self> {
         let SerdeNodeEntry(id, host, port) = value;
         let address = format!("{host}:{port}")
             .parse::<SocketAddr>()
             .map_err(|e| {
-                ArgumentError::new(format!("Invalid bootstrap node address {host}:{port}: {e}"))
+                Error::invalid_input(format!("Invalid bootstrap node address {host}:{port}: {e}"))
             })?;
         Ok(NodeInfo::new(id, address))
     }
@@ -344,13 +340,14 @@ fn expand_environ_vars(input: &str) -> Result<String> {
 
         let end = after
             .find('}')
-            .ok_or_else(|| ArgumentError::new("unterminated environment variable reference"))?;
+            .ok_or_else(|| Error::invalid_input("unterminated environment variable reference"))?;
         let name = &after[2..end];
         if name.is_empty() {
-            return Err(ArgumentError::new("empty environment variable name"));
+            return Err(Error::invalid_input("empty environment variable name"));
         }
-        let value = env::var(name)
-            .map_err(|_| ArgumentError::new(format!("environment variable `{name}` is not set")))?;
+        let value = env::var(name).map_err(|_| {
+            Error::invalid_input(format!("environment variable `{name}` is not set"))
+        })?;
         expanded.push_str(&value);
         remaining = &after[end + 1..];
     }
@@ -374,9 +371,9 @@ fn expand_relative_path(input: &str) -> Result<PathBuf> {
     match relative {
         Some(relative) => {
             let home_dir = home_dir.ok_or_else(|| {
-                ArgumentError::new(format!(
-                "Data path {data_dir} can not be expanded because the home directory is unavailable"
-            ))
+                Error::invalid_input(format!(
+                    "Data path {data_dir} can not be expanded because the home directory is unavailable"
+                ))
             })?;
             let path = home_dir.join(relative);
             Ok(path)

@@ -23,13 +23,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use boson_api::{
-    errors::{ArgumentError, Result},
-    Result as ApiResult,
-};
 use boson_crypto::secret_stream::KEY_BYTES;
 
-use crate::{IonObject, IonStore};
+use crate::{Error, IonObject, IonStore, Result};
 
 #[derive(Clone, Debug)]
 pub enum PutContent {
@@ -114,11 +110,10 @@ impl<'a> PutRequest<'a> {
     pub fn encrypt(mut self, key: impl AsRef<[u8]>) -> Result<Self> {
         let key = key.as_ref();
         if key.len() != KEY_BYTES {
-            return Err(ArgumentError::new(format!(
+            return Err(Error::invalid_input(format!(
                 "Invalid encryptionKey: expected a {KEY_BYTES}-byte key, got {} bytes",
                 key.len()
-            ))
-            .into());
+            )));
         }
         self.encryption_key = Some(key.to_vec());
         Ok(self)
@@ -129,7 +124,7 @@ impl<'a> PutRequest<'a> {
         self
     }
 
-    pub async fn send(self) -> ApiResult<IonObject> {
+    pub async fn send(self) -> Result<IonObject> {
         self.store.put_request(self).await
     }
 }

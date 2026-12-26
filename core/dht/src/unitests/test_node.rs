@@ -23,10 +23,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use crate::{KadNode, NodeOptions};
-use boson_api::{
-    errors::NotImplemented, signature::KeyPair, Identity, Node, NodeErrorKind, PeerInfo, Value,
-};
+use crate::{Error, KadNode, NodeOptions};
+use boson_api::{signature::KeyPair, Identity, Node, NodeErrorKind, PeerInfo, Value};
 
 #[cfg(test)]
 mod tests {
@@ -90,11 +88,15 @@ mod tests {
             .await;
         assert!(matches!(
             value,
-            Err(error) if error.kind() == NodeErrorKind::Unsupported && error.is::<NotImplemented>()
+            Err(error)
+                if error.kind() == NodeErrorKind::Unsupported
+                    && matches!(error.downcast_ref::<Error>(), Some(Error::Unsupported(_)))
         ));
         assert!(matches!(
             peer,
-            Err(error) if error.kind() == NodeErrorKind::Unsupported && error.is::<NotImplemented>()
+            Err(error)
+                if error.kind() == NodeErrorKind::Unsupported
+                    && matches!(error.downcast_ref::<Error>(), Some(Error::Unsupported(_)))
         ));
 
         fs::remove_dir_all(data_dir).unwrap();

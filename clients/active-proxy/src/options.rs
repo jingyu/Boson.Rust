@@ -27,10 +27,11 @@ use std::{
 };
 use serde::Deserialize;
 use boson_api::{
-    errors::{ArgumentError, Error, IOError, Result},
     signature::{KeyPair, PrivateKey},
     Id, PeerInfo,
 };
+
+use crate::{Error, Result};
 
 pub const DEFAULT_SCHEME: &'static str = "tcp://";
 pub const DEFAULT_PORT: u16 = 9090;
@@ -196,31 +197,31 @@ impl OptionsBuilder {
             .service_host
             .as_deref()
             .filter(|host| !host.trim().is_empty())
-            .ok_or_else(|| ArgumentError::new("service_host is required"))?;
+            .ok_or_else(|| Error::invalid_input("service_host is required"))?;
 
         let user_id = self
             .user_id
             .as_ref()
-            .ok_or_else(|| ArgumentError::new("user_id is required"))?;
+            .ok_or_else(|| Error::invalid_input("user_id is required"))?;
         let device_id = self
             .device_id
             .as_ref()
-            .ok_or_else(|| ArgumentError::new("device_id is required"))?;
+            .ok_or_else(|| Error::invalid_input("device_id is required"))?;
         let device_key = self
             .device_key
             .as_ref()
-            .ok_or_else(|| ArgumentError::new("device_key is required"))?;
+            .ok_or_else(|| Error::invalid_input("device_key is required"))?;
 
         let upstream_host = self
             .upstream_host
             .as_deref()
             .filter(|host| !host.trim().is_empty())
-            .ok_or_else(|| ArgumentError::new("upstream_host is required"))?;
+            .ok_or_else(|| Error::invalid_input("upstream_host is required"))?;
         if self.upstream_port == 0 {
-            return Err(ArgumentError::new("upstream_port must not be zero"));
+            return Err(Error::invalid_input("upstream_port must not be zero"));
         }
         if self.upstream_scheme.trim().is_empty() {
-            return Err(ArgumentError::new("upstream_scheme is required"));
+            return Err(Error::invalid_input("upstream_scheme is required"));
         }
 
         Ok(Options {
@@ -284,9 +285,7 @@ impl Options {
 
     pub fn parse(yaml: impl AsRef<str>) -> Result<Self> {
         let expanded_yaml = expand_environ_vars(yaml.as_ref())?;
-        serde_yaml::from_str::<SerdeOptions>(&expanded_yaml)
-            .map_err(|e| ArgumentError::new(format!("invalid active proxy YAML format: {e}")))?
-            .try_into()
+        serde_yaml::from_str::<SerdeOptions>(&expanded_yaml)?.try_into()
     }
 
     pub fn read(yaml: impl AsRef<str>) -> Result<Self> {
@@ -295,8 +294,7 @@ impl Options {
 
     pub fn load(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
-        let yaml = fs::read_to_string(path)
-            .map_err(|e| IOError::new(format!("Reading config {} failed: {e}", path.display())))?;
+        let yaml = fs::read_to_string(path)?;
         Self::parse(yaml)
     }
 
@@ -403,7 +401,7 @@ impl TryFrom<SerdeOptions> for Options {
 
         if let Some(key) = user_key {
             if sopts.client.user_id != Id::from(key.public_key()) {
-                return Err(ArgumentError::new("userId does not match userPrivateKey"));
+                return Err(Error::invalid_input("userId does not match userPrivateKey"));
             }
             b.with_user_keypair(key);
         }
@@ -423,7 +421,7 @@ impl TryFrom<SerdeOptions> for Options {
         let service_host = sopts
             .service
             .host
-            .ok_or_else(|| ArgumentError::new("service.host is required"))?;
+            .ok_or_else(|| Error::invalid_input("service.host is required"))?;
         b.with_service_host(service_host);
         b.with_service_port(sopts.service.port.unwrap_or(DEFAULT_PORT));
 
@@ -438,9 +436,11 @@ impl TryFrom<SerdeOptions> for Options {
         b.with_name_access(sopts.name_access);
         b.with_announce_peer(sopts.announce_peer);
 
-        let log_level = sopts.log_level.unwrap_or("info".to_string())
+        let log_level = sopts
+            .log_level
+            .unwrap_or("info".to_string())
             .parse::<log::LevelFilter>()
-            .map_err(|e| ArgumentError::new(format!("invalid logLevel: {}", e)))?;
+            .map_err(|e| Error::invalid_input(format!("invalid logLevel: {}", e)))?;
         b.with_log_level(log_level);
 
         if let Some(log_file) = sopts.log_file {
@@ -488,13 +488,14 @@ fn expand_environ_vars(input: &str) -> Result<String> {
 
         let end = after
             .find('}')
-            .ok_or_else(|| ArgumentError::new("unterminated environment variable reference"))?;
+            .ok_or_else(|| Error::invalid_input("unterminated environment variable reference"))?;
         let name = &after[2..end];
         if name.is_empty() {
-            return Err(ArgumentError::new("empty environment variable name"));
+            return Err(Error::invalid_input("empty environment variable name"));
         }
-        let value = env::var(name)
-            .map_err(|_| ArgumentError::new(format!("environment variable `{name}` is not set")))?;
+        let value = env::var(name).map_err(|_| {
+            Error::invalid_input(format!("environment variable `{name}` is not set"))
+        })?;
         expanded.push_str(&value);
         remaining = &after[end + 1..];
     }

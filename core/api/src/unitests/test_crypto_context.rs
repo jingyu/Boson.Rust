@@ -156,17 +156,37 @@ fn test_decrypt_tampered_ciphertext() {
     cipher[last] ^= 0x01;
 
     let result = ctx1.decrypt(&cipher);
-    assert!(result.is_err());
+    assert!(matches!(
+        result,
+        Err(crate::ApiError::Crypto(boson_crypto::Error::DecryptionFailed))
+    ));
 }
 
 #[test]
 fn test_decrypt_short_ciphertext() {
-    let (ctx1, _) = create_contexts_from_sk();
+    let (ctx1, mut ctx2) = create_contexts_from_sk();
     // Ciphertext shorter than CryptoContext::OVERHEAD (40) must return error, not panic
-    assert!(ctx1.decrypt(&[]).is_err());
-    assert!(ctx1.decrypt(&[0u8; 10]).is_err());
-    assert!(ctx1.decrypt(&[0u8; 39]).is_err());
+    for short in [&[][..], &[0u8; 10], &[0u8; 39]] {
+        assert!(matches!(
+            ctx1.decrypt(short),
+            Err(crate::ApiError::Crypto(boson_crypto::Error::DecryptionFailed))
+        ));
+    }
 
     let mut out = [0u8; 10];
-    assert!(ctx1.decrypt_into(&[0u8; 20], &mut out).is_err());
+    assert!(matches!(
+        ctx1.decrypt_into(&[0u8; 20], &mut out),
+        Err(crate::ApiError::Crypto(boson_crypto::Error::DecryptionFailed))
+    ));
+
+    let cipher = ctx2.encrypt(b"Hello, World!").unwrap();
+    assert!(matches!(
+        ctx1.decrypt_into(&cipher, &mut [0u8; 4]),
+        Err(crate::ApiError::BufferTooSmall { required: 13, actual: 4 })
+    ));
+    assert_eq!(ctx1.decrypt(&cipher).unwrap(), b"Hello, World!");
+    assert!(matches!(
+        ctx1.decrypt(&cipher),
+        Err(crate::ApiError::DuplicateNonce)
+    ));
 }

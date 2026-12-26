@@ -25,8 +25,10 @@ use boson::{
     did::{DHTRegistry, DHTResolver},
     higgs::Options,
     signature::{KeyPair, Signature},
-    HiggsNode, Id, Identity, Node, Result,
+    HiggsNode, Id, Identity, Node,
 };
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 fn device(key: KeyPair) -> Result<HiggsNode> {
     Ok(HiggsNode::new(Options::new(

@@ -24,15 +24,14 @@ use std::{
     time::SystemTime,
 };
 
-use boson_api::{
-    errors::{Result, ArgumentError},
-    Id,
-};
+use boson_api::Id;
 use crate::{
     InviteTicket,
     Conversation,
     ConversationHandler,
+    Error,
     MessageHandler,
+    Result,
     contact::{Contact, ContactType},
     ContactHandler,
 };
@@ -112,7 +111,7 @@ impl PhotonConversation {
         if message.conversation_id()
             .map(|id| id != self.contact.id())
             .unwrap_or(true) {
-            return Err(ArgumentError::new("Message does not match the conversation"));
+            return Err(Error::invalid_input("Message does not match the conversation"));
         }
 
         self.preview = Self::preview_for(&message)?;

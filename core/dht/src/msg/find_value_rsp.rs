@@ -19,14 +19,8 @@
 // SOFTWARE.
 
 use super::lookup_rsp::{Data, LookupResponse};
-use boson_api::{
-    cryptobox::Nonce,
-    errors::{Error, ProtocolError, Result},
-    utils,
-    Id,
-    NodeInfo,
-    Value,
-};
+use crate::{Error, Result};
+use boson_api::{cryptobox::Nonce, utils, Id, NodeInfo, Value};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -160,24 +154,24 @@ impl TryFrom<FindValueResponseRaw> for FindValueResponse {
     type Error = Error;
     fn try_from(s: FindValueResponseRaw) -> Result<Self> {
         if s.value.is_none() && s.nodes4.is_none() && s.nodes6.is_none() {
-            return Err(ProtocolError::new(
+            return Err(Error::protocol(
                 "either \"n4\", \"n6\" or \"v\" must be present",
             ));
         }
 
         if (s.nodes4.is_some() || s.nodes6.is_some()) && s.value.is_some() {
-            return Err(ProtocolError::new(
+            return Err(Error::protocol(
                 "\"v\" cannot be combined with \"n4\" or \"n6\"",
             ));
         }
 
         if let Some(data) = s.value {
             if data.is_empty() {
-                return Err(ProtocolError::new("data field \"v\" cannot be empty"));
+                return Err(Error::protocol("data field \"v\" cannot be empty"));
             }
             let expected_seq = s.seq;
             if expected_seq < -1 {
-                return Err(ProtocolError::new(
+                return Err(Error::protocol(
                     "sequence number must be larger than or equal to -1",
                 ));
             }
@@ -185,13 +179,13 @@ impl TryFrom<FindValueResponseRaw> for FindValueResponse {
                 .nonce
                 .map(|v| {
                     Nonce::try_from(v.as_slice())
-                        .map_err(|_| ProtocolError::new("invalid nonce length"))
+                        .map_err(|_| Error::protocol("invalid nonce length"))
                 })
                 .transpose()?;
 
             let value = Value::packed(s.pk, s.rec, nonce, s.sig, data, expected_seq);
             if !value.is_valid() {
-                return Err(ProtocolError::new("invalid value"));
+                return Err(Error::protocol("invalid value"));
             }
 
             Ok(Self::with_value(value))

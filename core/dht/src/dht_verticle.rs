@@ -47,10 +47,10 @@ use crate::{
     rpc::rpc_server::RpcServer,
     storage::data_storage::DataStorage,
     token_manager::TokenManager,
+    Error, Promise, Result,
 };
 use boson_api::{
     Id,
-    errors::StateError,
     ConnectionStatusListener,
     CryptoIdentity,
     LocalBoxTimerClient as TimerClient,
@@ -60,8 +60,6 @@ use boson_api::{
     Network,
     NodeInfo,
     PeerInfo,
-    Promise,
-    Result,
     Value,
 };
 
@@ -74,7 +72,7 @@ const PACKET_QUEUE_CAPACITY: usize = 256;
 // Node-facing command channel
 // ---------------------------------------------------------------------------
 
-type CmdResult<T> = StdResult<T, String>;
+type CmdResult<T> = Result<T>;
 type LocalTask = Pin<Box<dyn Future<Output = ()>>>;
 type PendingTasks = FuturesUnordered<LocalTask>;
 
@@ -143,12 +141,11 @@ impl VerticleClient {
         let (complete, response) = oneshot::channel();
         self.event_tx
             .send(event(complete))
-            .map_err(|_| StateError::new(CHANNEL_REQ_CLOSED))?;
+            .map_err(|_| Error::invalid_state(CHANNEL_REQ_CLOSED))?;
 
         match response.await {
-            Ok(Ok(value)) => Ok(value),
-            Ok(Err(message)) => Err(StateError::new(message)),
-            Err(_) => Err(StateError::new(CHANNEL_RSP_CLOSED)),
+            Ok(result) => result,
+            Err(_) => Err(Error::invalid_state(CHANNEL_RSP_CLOSED)),
         }
     }
 
@@ -476,7 +473,7 @@ fn forward<T: 'static>(
 ) {
     pending.push(
         async move {
-            let _ = complete.send(future.await.map_err(|error| error.to_string()));
+            let _ = complete.send(future.await);
         }
         .boxed_local(),
     );
@@ -535,8 +532,7 @@ pub(crate) async fn deploy(
     port: u16,
 ) -> Result<VerticleClient> {
     let (event_tx, event_rx) = mpsc::unbounded_channel::<CallEvent>();
-    let (startup_tx, startup_rx) =
-        oneshot::channel::<StdResult<NodeInfo, String>>();
+    let (startup_tx, startup_rx) = oneshot::channel::<Result<NodeInfo>>();
     let data_dir = data_dir.to_owned();
     let thread_name = format!("dht-{network}-verticle");
 
@@ -550,9 +546,7 @@ pub(crate) async fn deploy(
             {
                 Ok(rt) => rt,
                 Err(error) => {
-                    let _ = startup_tx.send(Err(format!(
-                        "Building DHT verticle runtime failed: {error}"
-                    )));
+                    let _ = startup_tx.send(Err(Error::Io(error)));
                     return;
                 }
             };
@@ -569,13 +563,13 @@ pub(crate) async fn deploy(
                 ) {
                     Ok(vert) => vert,
                     Err(error) => {
-                        let _ = startup_tx.send(Err(error.to_string()));
+                        let _ = startup_tx.send(Err(error));
                         return;
                     }
                 };
 
                 if let Err(error) = vert.start0().await {
-                    let _ = startup_tx.send(Err(error.to_string()));
+                    let _ = startup_tx.send(Err(error));
                     return;
                 }
 
@@ -586,14 +580,13 @@ pub(crate) async fn deploy(
             }));
         })
         .map_err(|error| {
-            StateError::new(format!("Spawning DHT verticle thread failed: {error}"))
+            Error::invalid_state(format!("Spawning DHT verticle thread failed: {error}"))
         })?;
 
     let ni = match startup_rx.await {
-        Ok(Ok(ni)) => ni,
-        Ok(Err(message)) => return Err(StateError::new(message)),
+        Ok(result) => result?,
         Err(_) => {
-            return Err(StateError::new(
+            return Err(Error::invalid_state(
                 "DHT verticle startup channel closed",
             ))
         }
@@ -607,7 +600,7 @@ pub(crate) async fn deploy(
 
     if let Err(error) = client.start().await {
         client.stop().await;
-        return Err(error.into());
+        return Err(error);
     }
     Ok(client)
 }

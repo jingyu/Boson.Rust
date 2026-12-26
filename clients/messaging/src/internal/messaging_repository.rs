@@ -26,19 +26,17 @@ use std::{
     collections::HashMap,
 };
 
-use boson_api::{
-    errors::{DBError, StateError},
-    Id,
-    Result,
-};
+use boson_api::Id;
 use crate::{
     channel::ChannelMember,
     contact::ContactType,
+    Error,
     FriendRequestHandler,
     ChannelHandler,
     ChannelMemberHandler,
     ConversationHandler,
     MessageType,
+    Result,
     database::{
         MessagingStore,
         SqliteStore,
@@ -115,7 +113,7 @@ impl MessagingRepository {
         };
         Ok(PhotonConversation::with_message(
             contact,
-            Some(PhotonMessage::try_from(message)?),
+            Some(message.into()),
         ))
     }
 
@@ -134,7 +132,7 @@ impl MessagingRepository {
     pub(crate) fn put_message(&mut self, message: &mut PhotonMessage) -> Result<()> {
         let record: RecordMessage = RecordMessage::from(&*message);
         let result = self.store.put_message(record)
-            .map_err(|e| DBError::new(format!("Put message failed {e}")))?;
+            .map_err(|e| Error::database(format!("Put message failed {e}")))?;
 
         message.set_rid(result);
         Ok(())
@@ -490,7 +488,7 @@ impl MessagingRepository {
             .map(|contact| {
                 let contact: PhotonContact = contact.into();
                 contact.channel.ok_or_else(|| {
-                    StateError::new("Channel metadata is missing").into()
+                    Error::invalid_state("Channel metadata is missing")
                 })
             })
             .collect()
@@ -634,12 +632,12 @@ impl From<(&PhotonChannelMember, &Id)> for RecordChannelMember {
 }
 
 impl TryFrom<(RecordContact, Vec<RecordChannelMember>)> for PhotonChannel {
-    type Error = boson_api::Error;
+    type Error = Error;
 
     fn try_from(recrod: (RecordContact, Vec<RecordChannelMember>)) -> Result<Self> {
         let mut contact: PhotonContact = recrod.0.into();
         let Some(metadata) = contact.channel.take() else {
-            return Err(DBError::new("Missing channel metadata, not channel contact"));
+            return Err(Error::database("Missing channel metadata, not channel contact"));
         };
         let members = recrod.1.into_iter().map(Into::into).collect();
         let mut channel = Self::new(
@@ -655,7 +653,7 @@ impl TryFrom<(RecordContact, Vec<RecordChannelMember>)> for PhotonChannel {
 }
 
 impl TryFrom<&PhotonChannel> for (RecordContact, Vec<RecordChannelMember>) {
-    type Error = boson_api::Error;
+    type Error = Error;
 
     fn try_from(channel: &PhotonChannel) -> Result<Self> {
         let mut contact = RecordContact::from(&channel.photon_contact());

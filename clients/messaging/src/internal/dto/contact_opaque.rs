@@ -22,8 +22,8 @@ use std::{fmt, hash};
 use serde::{Serialize, Deserialize};
 use serde_cbor::Value;
 
-use boson_api::{utils, CryptoIdentity, Id, Identity, Result};
-use crate::errors::{AuthenticationError, EncodingError};
+use boson_api::{utils, CryptoIdentity, Id, Identity};
+use crate::{Error, Result};
 use crate::internal::PhotonContact;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -54,7 +54,7 @@ impl OpaqueContact {
     /// Decrypts the envelope and validates the contact document inside it.
     pub(crate) fn decode(&self, identity: &CryptoIdentity) -> Result<(PhotonContact, Vec<u8>)> {
         if self.revision < 0 {
-            return Err(EncodingError::new(format!(
+            return Err(Error::encoding(format!(
                 "Contact revision is negative {}",
                 self.revision
             )));
@@ -63,13 +63,13 @@ impl OpaqueContact {
         // 1. Decrypt: the envelope that was sealed for ourselves.
         let encoded = identity
             .decrypt(identity.id(), &self.data)
-            .map_err(|error| AuthenticationError::new(format!("Decrypting contact failed: {error}")))?;
+            .map_err(|error| Error::authentication(format!("Decrypting contact failed: {error}")))?;
 
         // 2. Decode: the CBOR bytes back into a document.
         let Value::Map(mut decoded) = serde_cbor::from_slice::<Value>(&encoded)
-            .map_err(|error| EncodingError::new(format!("Malformed contact data: {error}")))?
+            .map_err(|error| Error::encoding(format!("Malformed contact data: {error}")))?
         else {
-            return Err(EncodingError::new("Contact data is not a map"));
+            return Err(Error::encoding("Contact data is not a map"));
         };
         // Older envelopes may omit the revision in the payload; the envelope
         // revision is authoritative for the resulting public contact.
@@ -78,10 +78,10 @@ impl OpaqueContact {
             .or_insert(Value::Integer(self.revision.into()));
 
         let mut contact: PhotonContact = serde_cbor::value::from_value(Value::Map(decoded))
-            .map_err(|error| EncodingError::new(format!("Malformed contact data: {error}")))?;
+            .map_err(|error| Error::encoding(format!("Malformed contact data: {error}")))?;
 
         if contact.id != self.id {
-            return Err(EncodingError::new("Contact ID mismatch"));
+            return Err(Error::encoding("Contact ID mismatch"));
         }
         contact.set_revision(self.revision);
 

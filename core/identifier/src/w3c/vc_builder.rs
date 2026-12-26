@@ -23,16 +23,13 @@ use std::{collections::HashMap, time::SystemTime};
 use serde_json::{Map, Value};
 use unicode_normalization::UnicodeNormalization;
 
-use boson_api::{
-    errors::{ArgumentError, Result},
-    CryptoIdentity, Id, Identity,
-};
+use boson_api::{CryptoIdentity, Id, Identity};
 
 use crate::{
     constants,
     proof::{ProofPurpose, ProofType},
     w3c::VerifiableCredential,
-    BosonIdentityObjectBuilder, DIDUrl, Proof, VerificationMethod,
+    BosonIdentityObjectBuilder, DIDUrl, Error, Proof, Result, VerificationMethod,
 };
 
 pub struct VerifiableCredentialBuilder {
@@ -82,16 +79,14 @@ impl VerifiableCredentialBuilder {
 
     pub fn with_id(&mut self, id: &str) -> Result<&mut Self> {
         if id.is_empty() {
-            return Err(ArgumentError::new("Credential Id cannot be empty"));
+            return Err(Error::invalid_input("Credential Id cannot be empty"));
         }
 
         if id.starts_with(constants::DID_SUFFIXED_SCHEME) {
-            let url = id.parse::<DIDUrl>().map_err(|_| {
-                ArgumentError::new(format!("Id must has the fragment part: {}", id))
-            })?;
+            let url = id.parse::<DIDUrl>()?;
 
             if url.fragment().is_none() {
-                return Err(ArgumentError::new("Id must has the fragment part"));
+                return Err(Error::invalid_did_url("Id must have a fragment part"));
             }
         }
 
@@ -101,7 +96,7 @@ impl VerifiableCredentialBuilder {
 
     pub fn with_type(&mut self, credential_type: &str, context: &str) -> Result<&mut Self> {
         if credential_type.is_empty() {
-            return Err(ArgumentError::new("Credential type cannot be empty"));
+            return Err(Error::invalid_input("Credential type cannot be empty"));
         }
 
         let t = credential_type.nfc().collect::<String>();
@@ -123,7 +118,7 @@ impl VerifiableCredentialBuilder {
 
     pub fn with_types(&mut self, credential_type: &str, contexts: Vec<&str>) -> Result<&mut Self> {
         if credential_type.is_empty() {
-            return Err(ArgumentError::new("Credential type cannot be empty"));
+            return Err(Error::invalid_input("Credential type cannot be empty"));
         }
 
         let t = credential_type.nfc().collect::<String>();
@@ -241,22 +236,22 @@ impl BosonIdentityObjectBuilder for VerifiableCredentialBuilder {
 
     fn build(&self) -> Result<Self::BosonIdentityObject> {
         if let Some(err) = self.claim_error.as_ref() {
-            return Err(ArgumentError::new(err.clone()));
+            return Err(Error::invalid_input(err.clone()));
         }
         let Some(id) = self.id.as_ref() else {
-            return Err(ArgumentError::new("VC Id cannot be empty"));
+            return Err(Error::invalid_input("VC Id cannot be empty"));
         };
         if id.is_empty() {
-            return Err(ArgumentError::new("VC Id cannot be empty"));
+            return Err(Error::invalid_input("VC Id cannot be empty"));
         }
         if self.claims.is_empty() {
-            return Err(ArgumentError::new("VC Claims can not be empty"));
+            return Err(Error::invalid_input("VC Claims can not be empty"));
         }
         if self.claims.keys().any(|key| key.is_empty()) {
-            return Err(ArgumentError::new("Claim name cannot be empty"));
+            return Err(Error::invalid_input("Claim name cannot be empty"));
         }
         if self.claims.contains_key("id") {
-            return Err(ArgumentError::new(
+            return Err(Error::invalid_input(
                 "Claims must not contain the reserved key: id",
             ));
         }
@@ -264,7 +259,7 @@ impl BosonIdentityObjectBuilder for VerifiableCredentialBuilder {
         let did_url = if id.starts_with(constants::DID_SUFFIXED_SCHEME) {
             let url = id.parse::<DIDUrl>()?;
             if url.fragment().is_none() {
-                return Err(ArgumentError::new("VC Id must has the fragment part"));
+                return Err(Error::invalid_did_url("VC Id must have a fragment part"));
             }
             url
         } else {

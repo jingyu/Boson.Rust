@@ -25,15 +25,12 @@ use std::{
     sync::Arc,
 };
 
-use boson_api::{
-    logger,
-    errors::{ArgumentError, NetworkError},
-    Id, Result,
-};
+use boson_api::{logger, Id};
 
 use super::{
     options::Options,
     verticle::{self, VerticleClient},
+    Error, Result,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -91,16 +88,16 @@ impl ActiveProxyClient {
 
     fn validate(options: &Options) -> Result<()> {
         if options.service_host().trim().is_empty() {
-            return Err(ArgumentError::new("ActiveProxy service host is empty"));
+            return Err(Error::invalid_input("ActiveProxy service host is empty"));
         }
         if options.service_port() == 0 {
-            return Err(ArgumentError::new("ActiveProxy service port is not set"));
+            return Err(Error::invalid_input("ActiveProxy service port is not set"));
         }
         if options.upstream_host().trim().is_empty() {
-            return Err(ArgumentError::new("ActiveProxy upstream host is empty"));
+            return Err(Error::invalid_input("ActiveProxy upstream host is empty"));
         }
         if options.upstream_port() == 0 {
-            return Err(ArgumentError::new("ActiveProxy upstream port is not set"));
+            return Err(Error::invalid_input("ActiveProxy upstream port is not set"));
         }
         Ok(())
     }
@@ -135,7 +132,7 @@ impl ActiveProxyClient {
 
     pub async fn start(&self) -> Result<()> {
         if self.state.get() != State::Stopped {
-            return Err(ArgumentError::new(
+            return Err(Error::invalid_state(
                 "ActiveProxy instance is already running",
             ));
         }
@@ -168,9 +165,7 @@ impl ActiveProxyClient {
             self.options.announce_peer_handler(),
         );
 
-        let mut client = verticle::deploy(options).await.map_err(|e| {
-            ArgumentError::new(format!("Failed to deploy ActiveProxy verticle: {e}"))
-        })?;
+        let mut client = verticle::deploy(options).await?;
 
         if let Err(e) = client.start().await {
             if let Err(stop_error) = client.stop().await {
@@ -200,15 +195,14 @@ impl ActiveProxyClient {
 
 fn resolve_upstream(endpoint: &str) -> Result<SocketAddr> {
     let rest = endpoint.strip_prefix("http://").unwrap_or(endpoint);
-    Ok(rest
-        .to_socket_addrs()
+    rest.to_socket_addrs()
         .map_err(|e| {
             error!("Failed to resolve address '{rest}', network error: {e}");
-            ArgumentError::new(format!("Bad upstream address: {rest}"))
+            Error::invalid_input(format!("Bad upstream address: {rest}"))
         })?
         .next()
         .ok_or_else(|| {
             error!("No valid address found for '{rest}', network error!!!");
-            NetworkError::new(format!("No valid address found for '{rest}'!"))
-        })?)
+            Error::network(format!("No valid address found for '{rest}'!"))
+        })
 }

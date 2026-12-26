@@ -20,13 +20,10 @@
 
 use std::path::Path;
 
-use boson_api::{
-    errors::{ArgumentError, Result},
-    Id,
-};
+use boson_api::Id;
 use boson_crypto::secret_stream::KEY_BYTES;
 
-use crate::{BytesIonObject, IonObject, IonStore};
+use crate::{BytesIonObject, Error, IonObject, IonStore, Result};
 
 pub struct GetRequest<'a> {
     pub(crate) store: &'a IonStore,
@@ -49,15 +46,14 @@ impl<'a> GetRequest<'a> {
 
     pub fn decrypt(mut self, key: impl AsRef<[u8]>) -> Result<Self> {
         if self.raw {
-            return Err(ArgumentError::new("decrypt() and raw() are mutually exclusive").into());
+            return Err(Error::invalid_input("decrypt() and raw() are mutually exclusive"));
         }
         let key = key.as_ref();
         if key.len() != KEY_BYTES {
-            return Err(ArgumentError::new(format!(
+            return Err(Error::invalid_input(format!(
                 "Invalid decryptionKey: expected a {KEY_BYTES}-byte key, got {} bytes",
                 key.len()
-            ))
-            .into());
+            )));
         }
         self.decryption_key = Some(key.to_vec());
         Ok(self)
@@ -98,9 +94,7 @@ impl<'a> GetRequest<'a> {
             return Ok(None);
         };
         let (metadata, content) = object.into_parts();
-        tokio::fs::write(&path, content).await.map_err(|error| {
-            ArgumentError::new(format!("Cannot write object file {}: {error}", path.display()))
-        })?;
+        tokio::fs::write(&path, content).await?;
         Ok(Some(metadata))
     }
 }

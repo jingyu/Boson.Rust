@@ -30,14 +30,11 @@ use tokio::io::{split, AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::net::TcpStream;
 use tokio::time::{self, Instant};
 
-use boson_api::{
-    errors::{MalformedError, ProtocolError, StateError},
-    cryptobox, elapsed_ms, CryptoContext, Id, Result,
-};
+use boson_api::{cryptobox, elapsed_ms, CryptoContext, Id};
 
 use super::{
     connection_handler::ConnectionHandler, packet, packet_type::PacketType, random_timeshift,
-    state::State,
+    state::State, Error, Result,
 };
 
 // packet size (2 bytes) + packet type (1 byte)
@@ -51,12 +48,12 @@ const DISCONNECT_CONFIRMS: i32 = 3;
 
 fn get_packet_type(packet: &[u8]) -> Result<PacketType> {
     if packet.len() < PACKET_HEADER_BYTES {
-        return Err(MalformedError::new("packet too short"));
+        return Err(Error::malformed("packet too short"));
     }
 
     let size = u16::from_be_bytes([packet[0], packet[1]]) as usize;
     if size != packet.len() {
-        return Err(MalformedError::new("packet size mismatch"));
+        return Err(Error::malformed("packet size mismatch"));
     }
 
     PacketType::from(packet[mem::size_of::<u16>()])
@@ -174,7 +171,7 @@ impl ProxyConnection {
 
     async fn send_packet(self: &Rc<Self>, label: &str, payload: Vec<u8>) -> Result<()> {
         let Some(mut writer) = self.relay_tx.borrow_mut().take() else {
-            return Err(StateError::new("relay writer is not available"));
+            return Err(Error::invalid_state("relay writer is not available"));
         };
 
         let mut written = 0;
@@ -284,7 +281,7 @@ impl ProxyConnection {
             .session_context
             .borrow()
             .clone()
-            .ok_or_else(|| StateError::new("session crypto context is not established"))?;
+            .ok_or_else(|| Error::invalid_state("session crypto context is not established"))?;
         let mut ctx = session_context;
         let payload = packet::Data::new(data).encode(&mut ctx)?;
         *self.session_context.borrow_mut() = Some(ctx);
@@ -468,18 +465,16 @@ impl ProxyConnection {
                 self.handle_ping_ack(ack)
             }
             PacketType::Connect(_) => {
-                let session_context =
-                    self.session_context.borrow().clone().ok_or_else(|| {
-                        StateError::new("session crypto context is not established")
-                    })?;
+                let session_context = self.session_context.borrow().clone().ok_or_else(|| {
+                    Error::invalid_state("session crypto context is not established")
+                })?;
                 let conn = packet::Connect::decode(packet, &session_context)?;
                 self.handle_connect(conn).await
             }
             PacketType::Data(_) => {
-                let session_context =
-                    self.session_context.borrow().clone().ok_or_else(|| {
-                        StateError::new("session crypto context is not established")
-                    })?;
+                let session_context = self.session_context.borrow().clone().ok_or_else(|| {
+                    Error::invalid_state("session crypto context is not established")
+                })?;
                 let data = packet::Data::decode(packet, &session_context)?;
                 self.handle_data(data).await
             }
@@ -504,7 +499,7 @@ impl ProxyConnection {
                     err.code(),
                     message
                 );
-                Err(ProtocolError::new(format!(
+                Err(Error::protocol(format!(
                     "Server rejected the proxy connection ({}): {}",
                     err.code(),
                     message
@@ -602,7 +597,7 @@ impl ProxyConnection {
         }
 
         let Some(mut tx) = self.upstream_tx.borrow_mut().take() else {
-            return Err(StateError::new("upstream writer is not available"));
+            return Err(Error::invalid_state("upstream writer is not available"));
         };
 
         let payload = data.data();
@@ -699,7 +694,7 @@ impl ProxyConnection {
 
         if elapsed_ms!(*self.keepalive.borrow()) >= MAX_KEEP_ALIVE_RETRY * KEEPALIVE_INTERVAL {
             warn!("Connection {} keep alive timeout, closing now", self.cid());
-            return Err(StateError::new(format!(
+            return Err(Error::invalid_state(format!(
                 "Connection {} is dead",
                 self.cid()
             )));

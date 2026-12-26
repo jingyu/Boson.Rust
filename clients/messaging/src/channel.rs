@@ -20,13 +20,9 @@
 
 use std::fmt;
 
-use boson_api::{
-    Result,
-    errors::ArgumentError,
-};
 use std::time::SystemTime;
 use boson_api::Id;
-use crate::ContactHandler;
+use crate::{ContactHandler, Error, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(i32)]
@@ -48,7 +44,7 @@ impl Permission {
 }
 
 impl TryFrom<i32> for Permission {
-    type Error = boson_api::Error;
+    type Error = Error;
 
     fn try_from(value: i32) -> Result<Self> {
         match value {
@@ -56,7 +52,7 @@ impl TryFrom<i32> for Permission {
             1 => Ok(Permission::MemberInvite),
             2 => Ok(Permission::ModeratorInvite),
             3 => Ok(Permission::OwnerInvite),
-            _ => Err(ArgumentError::new(&format!("Invalid Permission {}", value))),
+            _ => Err(Error::invalid_input(format!("Invalid Permission {}", value))),
         }
     }
 }
@@ -97,7 +93,7 @@ impl Role {
 }
 
 impl TryFrom<i32> for Role {
-    type Error = boson_api::Error;
+    type Error = Error;
 
     fn try_from(value: i32) -> Result<Self> {
         match value {
@@ -105,13 +101,13 @@ impl TryFrom<i32> for Role {
             1 => Ok(Role::Moderator),
             2 => Ok(Role::Member),
             -1 => Ok(Role::Banned),
-            _ => Err(ArgumentError::new(&format!("Invalid Role {}", value))),
+            _ => Err(Error::invalid_input(format!("Invalid Role {}", value))),
         }
     }
 }
 
 impl TryFrom<&str> for Role {
-    type Error = boson_api::Error;
+    type Error = Error;
 
     fn try_from(value: &str) -> Result<Self> {
         match value {
@@ -119,7 +115,7 @@ impl TryFrom<&str> for Role {
             "Moderator" => Ok(Role::Moderator),
             "Member" => Ok(Role::Member),
             "Banned" => Ok(Role::Banned),
-            _ => Err(ArgumentError::new(&format!("Invalid Role {}", value))),
+            _ => Err(Error::invalid_input(format!("Invalid Role {}", value))),
         }
     }
 }

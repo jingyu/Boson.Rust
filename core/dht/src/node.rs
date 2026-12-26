@@ -38,24 +38,19 @@ use crate::{
     dht_verticle::{self, VerticleClient as DHTVerticleClient},
     eligible_peers::EligiblePeers,
     eligible_value::EligibleValue,
-    errors::{ImmutableSubstitutionError, NotOwnerError, SeqNotExpected, SeqNotMonotonic},
     node_verticle,
     storage::{
         data_storage::{self, DataStorage},
         sqlite_storage::SqliteStorage,
     },
     token_manager::TokenManager,
-    version, NodeOptions,
+    version, Error, NodeOptions, Result,
 };
 use boson_api::{
-    errors::{
-        ArgumentError, DBError, IOError, MalformedError, NetworkError, NotImplemented,
-        PermissionError, ProtocolError, Result,
-    },
-    logger, signature, BoxFuture, BoxHandler, ConnectionStatus, ConnectionStatusListener,
-    CryptoContext, CryptoIdentity, Id, Identity, ListenerRegistration, LookupOption, Network,
-    Node, NodeError, NodeErrorKind, NodeInfo, NodeResult, PeerInfo, Subscription,
-    SubscriptionListener, Value,
+    logger, signature, ApiResult, BoxFuture, BoxHandler, ConnectionStatus,
+    ConnectionStatusListener, CryptoContext, CryptoIdentity, Id, Identity, ListenerRegistration,
+    LookupOption, Network, Node, NodeError, NodeErrorKind, NodeInfo, NodeResult, PeerInfo,
+    Subscription, SubscriptionListener, Value,
 };
 
 const MAX_PEER_AGE: Duration = Duration::from_millis(120 * 60 * 1000); // 2 hours in milliseconds
@@ -123,13 +118,10 @@ impl KadNode {
             CryptoIdentity::from(kp)
         });
 
-        // Cache the node id to a file for convinient access.
+        // Cache the node id to a file for convenient access.
         let bs58 = identity.id().to_base58();
         let path = data_dir.join("id");
-        File::create(&path)
-            .map_err(|e| IOError::new(format!("Creating node id cache file error: {e}")))?
-            .write_all(bs58.as_bytes())
-            .map_err(|e| IOError::new(format!("Writing node id cache file error: {e}")))?;
+        File::create(&path)?.write_all(bs58.as_bytes())?;
 
         info!("The Kademlia node ID: {}", identity.id());
 
@@ -155,41 +147,41 @@ impl KadNode {
 
     fn check_options(opts: &NodeOptions) -> Result<()> {
         if opts.host4().is_none() && opts.host6().is_none() {
-            return Err(ArgumentError::new(
+            return Err(Error::invalid_input(
                 "At least one host/address must be specified",
             ));
         }
 
         if opts.data_dir().is_empty() {
-            return Err(ArgumentError::new("Data directory cannot be empty"));
+            return Err(Error::invalid_input("Data directory cannot be empty"));
         }
 
         let data_dir = opts.data_dir();
         let path = Path::new(data_dir);
         if path.exists() {
             if !path.is_dir() {
-                return Err(ArgumentError::new(format!(
+                return Err(Error::invalid_input(format!(
                     "Data path {} is not a directory",
                     data_dir
                 )));
             }
         } else {
             fs::create_dir_all(path).map_err(|e| {
-                ArgumentError::new(format!("Data path {} can not be created: {}", data_dir, e))
+                Error::invalid_input(format!("Data path {} can not be created: {}", data_dir, e))
             })?;
         };
 
         let database_uri = opts.database_uri();
         if database_uri.is_empty() {
-            return Err(ArgumentError::new("Database URI cannot be empty"));
+            return Err(Error::invalid_input("Database URI cannot be empty"));
         }
         if database_uri.contains("/") {
-            return Err(ArgumentError::new(
+            return Err(Error::invalid_input(
                 "Database URI cannot contain path separator '/'",
             ));
         }
         if !data_storage::supports(database_uri) {
-            return Err(ArgumentError::new(format!(
+            return Err(Error::invalid_input(format!(
                 "Unsupported database URI: {}",
                 database_uri
             )));
@@ -393,19 +385,17 @@ impl Node for KadNode {
                     )
                 })?;
                 let mut locked = self.storage.lock().unwrap();
-                locked.open(dbpath).map_err(map_dht_error)?;
-                locked
-                    .initialize(MAX_VALUE_AGE, MAX_PEER_AGE)
-                    .map_err(map_dht_error)?;
+                locked.open(dbpath)?;
+                locked.initialize(MAX_VALUE_AGE, MAX_PEER_AGE)?;
             }
 
             let options = node_verticle::VerticleOptions::default();
-            let client = node_verticle::deploy(options).map_err(map_dht_error)?;
+            let client = node_verticle::deploy(options)?;
             *self.timer_verticle.lock().unwrap() = Some(Arc::new(client));
 
             if let Err(e) = self.setup_periodic_tasks().await {
                 self.shutdown_components().await;
-                return Err(map_dht_error(e));
+                return Err(e.into());
             }
 
             let listener = Arc::new(DefaultConnectionStatusListener {
@@ -454,7 +444,7 @@ impl Node for KadNode {
             }
             if let Some(e) = deployment_error {
                 self.shutdown_components().await;
-                return Err(map_dht_error(e));
+                return Err(e.into());
             }
 
             *self.running.lock().unwrap() = true;
@@ -549,7 +539,7 @@ impl Node for KadNode {
 
             let result = tokio::join!(cb(dht4), cb(dht6));
             for item in [result.0, result.1] {
-                item.map_err(map_dht_error)?;
+                item?;
             }
             Ok(())
         })
@@ -581,10 +571,10 @@ impl Node for KadNode {
 
                 let mut addr4 = None;
                 let mut addr6 = None;
-                if let Some(n4) = result.0.map_err(map_dht_error)? {
+                if let Some(n4) = result.0? {
                     addr4 = n4.address4().copied();
                 }
-                if let Some(n6) = result.1.map_err(map_dht_error)? {
+                if let Some(n6) = result.1? {
                     addr6 = n6.address6().copied();
                 }
 
@@ -592,15 +582,12 @@ impl Node for KadNode {
                     return Ok(None);
                 }
 
-                NodeInfo::with_addresses(*target, addr4, addr6)
-                    .map(Some)
-                    .map_err(map_dht_error)
+                Ok(Some(NodeInfo::with_addresses(*target, addr4, addr6)?))
             } else {
-                tokio::select!(
+                Ok(tokio::select!(
                     v = cb(dht4), if dht4.is_some() => v,
                     v = cb(dht6), if dht6.is_some() => v,
-                )
-                .map_err(map_dht_error)
+                )?)
             }
         })
     }
@@ -630,12 +617,7 @@ impl Node for KadNode {
 
             let mut ev = EligibleValue::new(target, expected_seq);
 
-            let value = self
-                .storage
-                .lock()
-                .unwrap()
-                .get_value(&target)
-                .map_err(map_dht_error)?;
+            let value = self.storage.lock().unwrap().get_value(&target)?;
             if let Some(v) = value {
                 let is_mutable = v.is_mutable();
                 ev.update(v, false);
@@ -661,7 +643,7 @@ impl Node for KadNode {
                 v = cb(dht6), if dht6.is_some() => v,
             );
 
-            if let Some(value) = rc.map_err(map_dht_error)? {
+            if let Some(value) = rc? {
                 ev.update(value, true);
             }
 
@@ -724,8 +706,7 @@ impl Node for KadNode {
                 .storage
                 .lock()
                 .unwrap()
-                .get_peers_with_expected_seq(&target, expected_seq, expected_count as i32)
-                .map_err(map_dht_error)?;
+                .get_peers_with_expected_seq(&target, expected_seq, expected_count as i32)?;
 
             ep.add(peers, false);
             ep.prune();
@@ -756,7 +737,7 @@ impl Node for KadNode {
                 v = cb(dht6), if dht6.is_some() => v,
             );
 
-            ep.add(rc.map_err(map_dht_error)?, true);
+            ep.add(rc?, true);
             ep.prune();
 
             if !ep.is_empty() && ep.is_latest() {
@@ -801,22 +782,16 @@ impl Node for KadNode {
             self.check_running()?;
 
             let value_id = value.id();
-            let result = self
-                .storage
-                .lock()
-                .unwrap()
-                .get_value(&value_id)
-                .map_err(map_dht_error)?;
+            let result = self.storage.lock().unwrap().get_value(&value_id)?;
             if let Some(ref existing) = result {
-                check_value_validity(existing, value, expected_seq).map_err(map_dht_error)?;
+                check_value_validity(existing, value, expected_seq)?;
             };
 
             // store the value in local node.
             self.storage
                 .lock()
                 .unwrap()
-                .put_value(value.clone(), persistent)
-                .map_err(map_dht_error)?;
+                .put_value(value.clone(), persistent)?;
 
             // store the value to the network.
             let dht4 = self.dht4.lock().unwrap().clone();
@@ -834,7 +809,7 @@ impl Node for KadNode {
             let result = tokio::join!(cb(dht4), cb(dht6),);
 
             for item in [result.0, result.1] {
-                item.map_err(map_dht_error)?;
+                item?;
             }
 
             if let Err(e) = self
@@ -877,20 +852,18 @@ impl Node for KadNode {
                 .storage
                 .lock()
                 .unwrap()
-                .get_peer(peer.id(), peer.fingerprint())
-                .map_err(map_dht_error)?;
+                .get_peer(peer.id(), peer.fingerprint())?;
 
             // check the peer validity.
             if let Some(ref existing) = result {
-                check_peer_validity(existing, peer, expected_seq).map_err(map_dht_error)?;
+                check_peer_validity(existing, peer, expected_seq)?;
             }
 
             // store the new peer locally.
             self.storage
                 .lock()
                 .unwrap()
-                .put_peer(peer.clone(), persistent)
-                .map_err(map_dht_error)?;
+                .put_peer(peer.clone(), persistent)?;
 
             // announce the peer to the network.
             let dht4 = self.dht4.lock().unwrap().clone();
@@ -908,7 +881,7 @@ impl Node for KadNode {
 
             let result = tokio::join!(cb(dht4), cb(dht6),);
             for item in [result.0, result.1] {
-                item.map_err(map_dht_error)?;
+                item?;
             }
 
             if let Err(e) = self
@@ -933,10 +906,7 @@ impl Node for KadNode {
         _listener: Box<dyn SubscriptionListener<Value>>,
     ) -> BoxFuture<'a, NodeResult<Box<dyn Subscription>>> {
         Box::pin(async {
-            Err(NodeError::from_boxed(
-                NodeErrorKind::Unsupported,
-                NotImplemented::new("DHT value subscriptions are not implemented"),
-            ))
+            Err(Error::unsupported("DHT value subscriptions are not implemented").into())
         })
     }
 
@@ -946,46 +916,35 @@ impl Node for KadNode {
         _listener: Box<dyn SubscriptionListener<PeerInfo>>,
     ) -> BoxFuture<'a, NodeResult<Box<dyn Subscription>>> {
         Box::pin(async {
-            Err(NodeError::from_boxed(
-                NodeErrorKind::Unsupported,
-                NotImplemented::new("DHT peer subscriptions are not implemented"),
-            ))
+            Err(Error::unsupported("DHT peer subscriptions are not implemented").into())
         })
     }
 
     fn get_value<'a>(&'a self, id: &'a Id) -> BoxFuture<'a, NodeResult<Option<Value>>> {
         Box::pin(async move {
             self.check_running()?;
-            boson_api::locked!(self.storage)
-                .get_value(id)
-                .map_err(map_dht_error)
+            Ok(boson_api::locked!(self.storage).get_value(id)?)
         })
     }
 
     fn remove_value<'a>(&'a self, id: &'a Id) -> BoxFuture<'a, NodeResult<bool>> {
         Box::pin(async move {
             self.check_running()?;
-            boson_api::locked!(self.storage)
-                .remove_value(id)
-                .map_err(map_dht_error)
+            Ok(boson_api::locked!(self.storage).remove_value(id)?)
         })
     }
 
     fn get_peers<'a>(&'a self, id: &'a Id) -> BoxFuture<'a, NodeResult<Vec<PeerInfo>>> {
         Box::pin(async move {
             self.check_running()?;
-            boson_api::locked!(self.storage)
-                .get_peers(id)
-                .map_err(map_dht_error)
+            Ok(boson_api::locked!(self.storage).get_peers(id)?)
         })
     }
 
     fn remove_peers<'a>(&'a self, id: &'a Id) -> BoxFuture<'a, NodeResult<bool>> {
         Box::pin(async move {
             self.check_running()?;
-            boson_api::locked!(self.storage)
-                .remove_peers(id)
-                .map_err(map_dht_error)
+            Ok(boson_api::locked!(self.storage).remove_peers(id)?)
         })
     }
 
@@ -996,18 +955,14 @@ impl Node for KadNode {
     ) -> BoxFuture<'a, NodeResult<Option<PeerInfo>>> {
         Box::pin(async move {
             self.check_running()?;
-            boson_api::locked!(self.storage)
-                .get_peer(id, fingerprint)
-                .map_err(map_dht_error)
+            Ok(boson_api::locked!(self.storage).get_peer(id, fingerprint)?)
         })
     }
 
     fn remove_peer<'a>(&'a self, id: &'a Id, fingerprint: u64) -> BoxFuture<'a, NodeResult<bool>> {
         Box::pin(async move {
             self.check_running()?;
-            boson_api::locked!(self.storage)
-                .remove_peer(id, fingerprint)
-                .map_err(map_dht_error)
+            Ok(boson_api::locked!(self.storage).remove_peer(id, fingerprint)?)
         })
     }
 }
@@ -1017,31 +972,31 @@ impl Identity for KadNode {
         self.identity.id()
     }
 
-    fn sign(&self, data: &[u8]) -> Result<Vec<u8>> {
+    fn sign(&self, data: &[u8]) -> ApiResult<Vec<u8>> {
         self.identity.sign(data)
     }
 
-    fn sign_into(&self, data: &[u8], signature: &mut [u8]) -> Result<usize> {
+    fn sign_into(&self, data: &[u8], signature: &mut [u8]) -> ApiResult<usize> {
         self.identity.sign_into(data, signature)
     }
 
-    fn verify(&self, data: &[u8], signature: &[u8]) -> Result<bool> {
+    fn verify(&self, data: &[u8], signature: &[u8]) -> ApiResult<bool> {
         self.identity.verify(data, signature)
     }
 
-    fn encrypt(&self, receiver: &Id, data: &[u8]) -> Result<Vec<u8>> {
+    fn encrypt(&self, receiver: &Id, data: &[u8]) -> ApiResult<Vec<u8>> {
         self.identity.encrypt(receiver, data)
     }
 
-    fn encrypt_into(&self, receiver: &Id, data: &[u8], cipher: &mut [u8]) -> Result<usize> {
+    fn encrypt_into(&self, receiver: &Id, data: &[u8], cipher: &mut [u8]) -> ApiResult<usize> {
         self.identity.encrypt_into(receiver, data, cipher)
     }
 
-    fn decrypt(&self, sender: &Id, data: &[u8]) -> Result<Vec<u8>> {
+    fn decrypt(&self, sender: &Id, data: &[u8]) -> ApiResult<Vec<u8>> {
         self.identity.decrypt(sender, data)
     }
 
-    fn decrypt_into(&self, sender: &Id, data: &[u8], plain: &mut [u8]) -> Result<usize> {
+    fn decrypt_into(&self, sender: &Id, data: &[u8], plain: &mut [u8]) -> ApiResult<usize> {
         self.identity.decrypt_into(sender, data, plain)
     }
 
@@ -1050,7 +1005,7 @@ impl Identity for KadNode {
         receiver: &Id,
         nonce: &[u8],
         data: &[u8],
-    ) -> Result<Vec<u8>> {
+    ) -> ApiResult<Vec<u8>> {
         self.identity.encrypt_with_nonce(receiver, nonce, data)
     }
 
@@ -1059,7 +1014,7 @@ impl Identity for KadNode {
         sender: &Id,
         nonce: &[u8],
         data: &[u8],
-    ) -> Result<Vec<u8>> {
+    ) -> ApiResult<Vec<u8>> {
         self.identity.decrypt_with_nonce(sender, nonce, data)
     }
 
@@ -1069,7 +1024,7 @@ impl Identity for KadNode {
         nonce: &[u8],
         data: &[u8],
         cipher: &mut [u8],
-    ) -> Result<usize> {
+    ) -> ApiResult<usize> {
         self.identity.encrypt_with_nonce_into(receiver, nonce, data, cipher)
     }
 
@@ -1079,11 +1034,11 @@ impl Identity for KadNode {
         nonce: &[u8],
         data: &[u8],
         plain: &mut [u8],
-    ) -> Result<usize> {
+    ) -> ApiResult<usize> {
         self.identity.decrypt_with_nonce_into(sender, nonce, data, plain)
     }
 
-    fn create_crypto_context(&self, id: &Id) -> Result<CryptoContext> {
+    fn create_crypto_context(&self, id: &Id) -> ApiResult<CryptoContext> {
         self.identity.create_crypto_context(id)
     }
 }
@@ -1097,7 +1052,7 @@ fn check_value_validity(old: &Value, new: &Value, expected_seq: i32) -> Result<(
             old.is_mutable(),
             new.is_mutable()
         );
-        return Err(ImmutableSubstitutionError::new());
+        return Err(Error::ImmutableSubstitution);
     }
     if new.sequence_number() < old.sequence_number() {
         warn!(
@@ -1106,7 +1061,7 @@ fn check_value_validity(old: &Value, new: &Value, expected_seq: i32) -> Result<(
             new.sequence_number(),
             old.sequence_number()
         );
-        return Err(SeqNotMonotonic::new());
+        return Err(Error::SeqNotMonotonic);
     }
     if expected_seq >= 0 && old.sequence_number() > expected_seq {
         warn!(
@@ -1115,11 +1070,11 @@ fn check_value_validity(old: &Value, new: &Value, expected_seq: i32) -> Result<(
             old.sequence_number(),
             expected_seq
         );
-        return Err(SeqNotExpected::new());
+        return Err(Error::SeqNotExpected);
     }
     if old.has_private_key() && !new.has_private_key() {
         warn!("Rejecting value {} with private key lost", valueid);
-        return Err(NotOwnerError::new());
+        return Err(Error::NotOwner);
     }
     Ok(())
 }
@@ -1132,7 +1087,7 @@ fn check_peer_validity(old: &PeerInfo, new: &PeerInfo, expected_seq: i32) -> Res
             new.sequence_number(),
             old.sequence_number()
         );
-        return Err(SeqNotMonotonic::new());
+        return Err(Error::SeqNotMonotonic);
     }
     if expected_seq >= 0 && old.sequence_number() > expected_seq {
         warn!(
@@ -1141,48 +1096,13 @@ fn check_peer_validity(old: &PeerInfo, new: &PeerInfo, expected_seq: i32) -> Res
             old.sequence_number(),
             expected_seq
         );
-        return Err(SeqNotExpected::new());
+        return Err(Error::SeqNotExpected);
     }
     if old.has_private_key() && !new.has_private_key() {
         warn!("Rejecting peer {} with private key lost", new.id());
-        return Err(NotOwnerError::new());
+        return Err(Error::NotOwner);
     }
     Ok(())
-}
-
-fn map_dht_error(err: boson_api::Error) -> NodeError {
-    let kind = if err.is::<ArgumentError>() {
-        NodeErrorKind::InvalidInput
-    } else if let Some(crypto_err) = err.downcast_ref::<boson_crypto::Error>() {
-        match crypto_err {
-            boson_crypto::Error::InvalidLength { .. }
-            | boson_crypto::Error::InvalidLengthRange { .. }
-            | boson_crypto::Error::BufferTooSmall { .. }
-            | boson_crypto::Error::LengthOverflow
-            | boson_crypto::Error::InvalidEncoding(_)
-            | boson_crypto::Error::InvalidInput(_)
-            | boson_crypto::Error::KeyMismatch => NodeErrorKind::InvalidInput,
-            _ => NodeErrorKind::Other,
-        }
-    } else if err.is::<NotImplemented>() {
-        NodeErrorKind::Unsupported
-    } else if err.is::<SeqNotExpected>()
-        || err.is::<SeqNotMonotonic>()
-        || err.is::<ImmutableSubstitutionError>()
-    {
-        NodeErrorKind::PreconditionFailed
-    } else if err.is::<NotOwnerError>() || err.is::<PermissionError>() {
-        NodeErrorKind::Forbidden
-    } else if err.is::<NetworkError>() {
-        NodeErrorKind::Network
-    } else if err.is::<ProtocolError>() || err.is::<MalformedError>() {
-        NodeErrorKind::Protocol
-    } else if err.is::<DBError>() || err.is::<IOError>() {
-        NodeErrorKind::Storage
-    } else {
-        NodeErrorKind::Other
-    };
-    NodeError::from_boxed(kind, err)
 }
 
 type ConnectionStatusListeners = Mutex<Vec<Arc<RegisteredConnectionStatusListener>>>;

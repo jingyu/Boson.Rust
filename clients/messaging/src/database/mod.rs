@@ -23,7 +23,8 @@ use std::path::Path;
 mod sqlite;
 mod dialect;
 
-use boson_api::{Id, Result};
+use boson_api::Id;
+use crate::Result;
 pub(crate) use sqlite::{
     SqliteStore,
     RecordChannelMember,

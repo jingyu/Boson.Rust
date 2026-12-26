@@ -23,9 +23,9 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use boson_api::{Id, Result};
+use boson_api::Id;
 
-use super::{Card, ResolutionCache, ResolutionOptions, ResolutionResult, Resolver};
+use super::{Card, ResolutionCache, ResolutionOptions, ResolutionResult, Resolver, Result};
 
 pub struct CachedResolver<R> {
     inner: R,

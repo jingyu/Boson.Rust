@@ -29,19 +29,12 @@ use std::{
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
-use boson_api::{
-    errors::{
-        ArgumentError, BeforeValidPeriodError, ExpiredError, Result, SignatureError,
-    },
-    signature,
-    utils,
-    CryptoIdentity, Error, Id,
-};
+use boson_api::{signature, utils, CryptoIdentity, Id};
 
 use crate::{
     date::date_opt,
     w3c::VerifiableCredential as VC,
-    CredentialBuilder,
+    CredentialBuilder, Error, Result,
 };
 
 #[derive(Debug, Clone, Eq, Hash, Serialize)]
@@ -229,16 +222,16 @@ impl Credential {
     pub fn validate(&self) -> Result<()> {
         let now = SystemTime::now();
         if self.valid_from.is_some_and(|value| now < value) {
-            return Err(BeforeValidPeriodError::new("Credential is not yet valid"));
+            return Err(Error::NotYetValid);
         }
         if self.valid_until.is_some_and(|value| now > value) {
-            return Err(ExpiredError::new("Credential has expired"));
+            return Err(Error::Expired);
         }
 
         if self.is_genuine() {
             Ok(())
         } else {
-            Err(SignatureError::new("Credential signature is not valid"))
+            Err(Error::invalid_signature("Credential signature is not valid"))
         }
     }
 
@@ -273,13 +266,11 @@ impl Credential {
     }
 
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
-        serde_cbor::to_vec(self)
-            .map_err(|error| ArgumentError::new(format!("Failed to encode Credential: {error}")))
+        Ok(serde_cbor::to_vec(self)?)
     }
 
     pub fn to_pretty_string(&self) -> Result<String> {
-        serde_json::to_string_pretty(self)
-            .map_err(|error| ArgumentError::new(format!("Failed to encode Credential: {error}")))
+        Ok(serde_json::to_string_pretty(self)?)
     }
 
     pub fn builder(issuer: CryptoIdentity) -> CredentialBuilder {
@@ -384,9 +375,7 @@ impl TryFrom<&str> for Credential {
     type Error = Error;
 
     fn try_from(data: &str) -> Result<Self> {
-        serde_json::from_str(data).map_err(|e| {
-            ArgumentError::new(format!("Failed to parse Credential from string: {}", e))
-        })
+        Ok(serde_json::from_str(data)?)
     }
 }
 
@@ -394,9 +383,7 @@ impl TryFrom<&[u8]> for Credential {
     type Error = Error;
 
     fn try_from(data: &[u8]) -> Result<Self> {
-        serde_cbor::from_slice(data).map_err(|e| {
-            ArgumentError::new(format!("Failed to parse Credential from CBOR: {}", e))
-        })
+        Ok(serde_cbor::from_slice(data)?)
     }
 }
 

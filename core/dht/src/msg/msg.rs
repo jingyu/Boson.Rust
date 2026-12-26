@@ -37,15 +37,9 @@ use crate::{
         FindPeerResponse, FindValueRequest, FindValueResponse, StoreValueRequest,
     },
     rpc::RpcCall,
+    Error, Result,
 };
-use boson_api::{
-    errors::{Error, ProtocolError, Result},
-    utils,
-    Id,
-    NodeInfo,
-    PeerInfo,
-    Value,
-};
+use boson_api::{utils, Id, NodeInfo, PeerInfo, Value};
 
 #[derive(Clone, Copy, PartialEq)]
 #[repr(u8)]
@@ -67,7 +61,7 @@ impl TryFrom<i32> for Kind {
             0x00 => Ok(Kind::Error),
             0x20 => Ok(Kind::Request),
             0x40 => Ok(Kind::Response),
-            _ => Err(ProtocolError::new(format!("invalid msg kind: {}", kind))),
+            _ => Err(Error::protocol(format!("invalid msg kind: {}", kind))),
         }
     }
 }
@@ -110,7 +104,7 @@ impl TryFrom<i32> for Method {
             0x04 => Ok(Method::FindPeer),
             0x05 => Ok(Method::StoreValue),
             0x06 => Ok(Method::FindValue),
-            _ => Err(ProtocolError::new(format!(
+            _ => Err(Error::protocol(format!(
                 "invalid msg method: {}",
                 method
             ))),
@@ -148,7 +142,7 @@ pub(crate) enum Body {
 
 impl Body {
     fn from_err(value: CborValue) -> Result<Option<Self>> {
-        let err_cb = |e| ProtocolError::new(format!("Deserializing error body failed <{e}>"));
+        let err_cb = |e| Error::protocol(format!("Deserializing error body failed <{e}>"));
         Ok(from_value::<ErrorBody>(value)
             .map(Body::Error)
             .map(Some)
@@ -156,7 +150,7 @@ impl Body {
     }
 
     fn from_req(method: Method, value: CborValue) -> Result<Option<Self>> {
-        let err_cb = |e| ProtocolError::new(format!("Deserializing {method} request error <{e}>"));
+        let err_cb = |e| Error::protocol(format!("Deserializing {method} request error <{e}>"));
         Ok(match method {
             Method::Ping => None,
             Method::FindNode => from_value::<FindNodeRequest>(value)
@@ -179,14 +173,12 @@ impl Body {
                 .map(Body::FindValueRequest)
                 .map(Some)
                 .map_err(err_cb)?,
-            Method::Unknown => {
-                return Err(ProtocolError::new("invalid unknown request".to_string()))
-            }
+            Method::Unknown => return Err(Error::protocol("invalid unknown request")),
         })
     }
 
     fn from_rsp(method: Method, value: CborValue) -> Result<Option<Self>> {
-        let err_cb = |e| ProtocolError::new(format!("Deserializing {method} response error <{e}>"));
+        let err_cb = |e| Error::protocol(format!("Deserializing {method} response error <{e}>"));
         Ok(match method {
             Method::Ping | Method::AnnouncePeer | Method::StoreValue => None,
             Method::FindNode => from_value::<FindNodeResponse>(value)
@@ -201,9 +193,7 @@ impl Body {
                 .map(Body::FindValueResponse)
                 .map(Some)
                 .map_err(err_cb)?,
-            Method::Unknown => {
-                return Err(ProtocolError::new("invalid unknown response".to_string()))
-            }
+            Method::Unknown => return Err(Error::protocol("invalid unknown response")),
         })
     }
 }

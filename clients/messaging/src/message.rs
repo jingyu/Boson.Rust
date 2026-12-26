@@ -29,13 +29,8 @@ use std::{
 };
 
 use serde::de::DeserializeOwned;
-use boson_api::{
-    errors::ArgumentError,
-    Error,
-    Id,
-    Result,
-};
-use crate::content_disposition::ContentDisposition;
+use boson_api::Id;
+use crate::{content_disposition::ContentDisposition, Error, Result};
 
 // ---------------------------------------------------------------------------
 // MessageType
@@ -72,7 +67,7 @@ impl TryFrom<i32> for MessageType {
 
     fn try_from(value: i32) -> Result<Self> {
         Self::from_i32(value).ok_or_else(||
-            ArgumentError::new(format!("invalid message type: {}", value)))
+            Error::invalid_input(format!("invalid message type: {}", value)))
     }
 }
 

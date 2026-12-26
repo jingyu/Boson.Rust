@@ -29,9 +29,6 @@ use serde::Deserialize;
 use boson_api::{
     Id,
     PeerInfo,
-    Error,
-    Result,
-    errors::{ArgumentError, IOError},
     signature::{KeyPair, PrivateKey},
 };
 use super::{
@@ -41,6 +38,8 @@ use super::{
     ContactListener,
     SessionListener,
     FriendRequestListener,
+    Error,
+    Result,
 };
 
 pub const SCHEME_MQTT: &str = "mqtt";
@@ -110,7 +109,7 @@ impl OptionsBuilder {
 
     pub fn with_peer_endpoint(&mut self, endpoint: impl AsRef<str>) -> Result<&mut Self> {
         let url = url::Url::parse(endpoint.as_ref())
-            .map_err(|e| ArgumentError::new(format!("Invalid endpoint URL: {e}")))?;
+            .map_err(|e| Error::invalid_input(format!("Invalid endpoint URL: {e}")))?;
         self.with_peer_endpoint_url(url)
     }
 
@@ -151,7 +150,7 @@ impl OptionsBuilder {
     pub fn with_database(&mut self, uri: impl Into<String>, pool_size: usize) -> Result<&mut Self> {
         let uri = uri.into();
         if uri.trim().is_empty() {
-            return Err(ArgumentError::new("Database URI is empty"));
+            return Err(Error::invalid_input("Database URI is empty"));
         }
         self.database_uri = Some(uri);
         self.database_pool_size = Some(pool_size);
@@ -161,7 +160,7 @@ impl OptionsBuilder {
     pub fn with_database_uri(&mut self, uri: impl Into<String>) -> Result<&mut Self> {
         let uri = uri.into();
         if uri.trim().is_empty() {
-            return Err(ArgumentError::new("Database URI is empty"));
+            return Err(Error::invalid_input("Database URI is empty"));
         }
         self.database_uri = Some(uri);
         Ok(self)
@@ -196,15 +195,19 @@ impl OptionsBuilder {
         let expanded = expand_environ_vars(yaml.as_ref())?;
         serde_yaml::from_str::<SerdeOptions>(&expanded)
             .map_err(|e| {
-                ArgumentError::new(format!("Invalid content in messaging client config: {e}"))
+                Error::invalid_input(format!("Invalid content in messaging client config: {e}"))
             })?
             .try_into()
     }
 
     pub fn load(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
-        let yaml = fs::read_to_string(path)
-            .map_err(|e| IOError::new(format!("Error reading config {}: {e}", path.display())))?;
+        let yaml = fs::read_to_string(path).map_err(|e| {
+            Error::Io(std::io::Error::new(
+                e.kind(),
+                format!("Error reading config {}: {e}", path.display()),
+            ))
+        })?;
         Self::parse(yaml)
     }
 
@@ -301,43 +304,43 @@ impl OptionsBuilder {
     fn validate_endpoint(url: &url::Url) -> Result<()> {
         let scheme = url.scheme();
         if scheme != SCHEME_MQTT && scheme != SCHEME_MQTTS {
-            return Err(ArgumentError::new(format!(
+            return Err(Error::invalid_input(format!(
                 "Invalid endpoint scheme '{scheme}': expected 'mqtt' or 'mqtts'"
             )));
         }
         if url.host_str().is_none() {
-            return Err(ArgumentError::new("Endpoint is missing a hostname"));
+            return Err(Error::invalid_input("Endpoint is missing a hostname"));
         }
         if url.port().is_none() {
-            return Err(ArgumentError::new("Endpoint must specify a port (1-65535)"));
+            return Err(Error::invalid_input("Endpoint must specify a port (1-65535)"));
         }
         Ok(())
     }
 
     fn check_completeness(&self) -> Result<()> {
         if self.peer_id.is_none() {
-            return Err(ArgumentError::new("service peer id is required"));
+            return Err(Error::invalid_input("service peer id is required"));
         }
         if self.peer_endpoint.is_none() {
-            return Err(ArgumentError::new("service peer endpoint is required"));
+            return Err(Error::invalid_input("service peer endpoint is required"));
         }
 
         if self.user_key.is_none() {
-            return Err(ArgumentError::new("user_key is required"));
+            return Err(Error::invalid_input("user_key is required"));
         }
         if self.device_key.is_none() {
-            return Err(ArgumentError::new("device_key is required"));
+            return Err(Error::invalid_input("device_key is required"));
         }
 
         if let Some(uri) = &self.database_uri {
             if uri.trim().is_empty() {
-                return Err(ArgumentError::new("database URI must not be empty"));
+                return Err(Error::invalid_input("database URI must not be empty"));
             }
         }
 
         if let Some(dir) = &self.data_dir {
             if dir.as_os_str().is_empty() {
-                return Err(ArgumentError::new("data_dir must not be empty"));
+                return Err(Error::invalid_input("data_dir must not be empty"));
             }
         }
         Ok(())
@@ -549,26 +552,26 @@ impl TryFrom<SerdeOptions> for OptionsBuilder {
         let user_key: KeyPair = sopts.client
             .user_private_key
             .parse::<PrivateKey>()
-            .map_err(|e| ArgumentError::new(format!("invalid user private key: {e}")) as Error)?
+            .map_err(|e| Error::invalid_input(format!("invalid user private key: {e}")))?
             .into();
 
         if let Some(ref userid) = sopts.client.user_id {
             let fromid = Id::from(user_key.public_key());
             if userid != &fromid {
-                return Err(ArgumentError::new("userId does not match userPrivateKey") as Error);
+                return Err(Error::invalid_input("userId does not match userPrivateKey"));
             }
         }
 
         let device_key: KeyPair = sopts.client
             .device_private_key
             .parse::<PrivateKey>()
-            .map_err(|e| ArgumentError::new(format!("invalid device private key: {e}")) as Error)?
+            .map_err(|e| Error::invalid_input(format!("invalid device private key: {e}")))?
             .into();
 
         if let Some(ref deviceid) = sopts.client.device_id {
             let fromid = Id::from(device_key.public_key());
             if deviceid != &fromid {
-                return Err(ArgumentError::new("deviceId does not match devicePrivateKey") as Error);
+                return Err(Error::invalid_input("deviceId does not match devicePrivateKey"));
             }
         }
         b.with_user_keypair(user_key);
@@ -598,7 +601,7 @@ impl TryFrom<SerdeOptions> for OptionsBuilder {
             .log_level
             .unwrap_or_else(|| "info".to_string())
             .parse::<log::LevelFilter>()
-            .map_err(|e| ArgumentError::new(format!("invalid logLevel: {e}")))?;
+            .map_err(|e| Error::invalid_input(format!("invalid logLevel: {e}")))?;
         b.with_log_level(log_level);
 
         if let Some(log_file) = sopts.log_file {
@@ -623,13 +626,13 @@ fn expand_environ_vars(input: &str) -> Result<String> {
 
         let end = after
             .find('}')
-            .ok_or_else(|| ArgumentError::new("unterminated environment variable reference"))?;
+            .ok_or_else(|| Error::invalid_input("unterminated environment variable reference"))?;
         let name = &after[2..end];
         if name.is_empty() {
-            return Err(ArgumentError::new("empty environment variable name"));
+            return Err(Error::invalid_input("empty environment variable name"));
         }
         let value = env::var(name)
-            .map_err(|_| ArgumentError::new(format!("environment variable `{name}` is not set")))?;
+            .map_err(|_| Error::invalid_input(format!("environment variable `{name}` is not set")))?;
         expanded.push_str(&value);
         remaining = &after[end + 1..];
     }

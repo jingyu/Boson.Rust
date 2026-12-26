@@ -23,12 +23,9 @@ use std::{collections::HashMap, time::SystemTime};
 use serde_json::{Map, Value};
 use unicode_normalization::UnicodeNormalization;
 
-use boson_api::{
-    errors::{ArgumentError, Result},
-    CryptoIdentity, Id, Identity,
-};
+use boson_api::{CryptoIdentity, Id, Identity};
 
-use crate::{BosonIdentityObjectBuilder, Credential};
+use crate::{BosonIdentityObjectBuilder, Credential, Error, Result};
 
 #[derive(Default)]
 pub struct CredentialBuilder {
@@ -178,19 +175,19 @@ impl BosonIdentityObjectBuilder for CredentialBuilder {
 
     fn build(&self) -> Result<Self::BosonIdentityObject> {
         if let Some(err) = self.claim_error.as_ref() {
-            return Err(ArgumentError::new(err.clone()));
+            return Err(Error::invalid_input(err.clone()));
         }
         if self.id.as_ref().map_or(true, |v| v.is_empty()) {
-            return Err(ArgumentError::new("Id cannot be empty"));
+            return Err(Error::invalid_input("Id cannot be empty"));
         }
         if self.claims.is_empty() {
-            return Err(ArgumentError::new("Claims cannot be empty"));
+            return Err(Error::invalid_input("Claims cannot be empty"));
         }
         if self.claims.keys().any(|key| key.is_empty()) {
-            return Err(ArgumentError::new("Claim name cannot be empty"));
+            return Err(Error::invalid_input("Claim name cannot be empty"));
         }
         if self.claims.contains_key("id") {
-            return Err(ArgumentError::new(
+            return Err(Error::invalid_input(
                 "Claims must not contain the reserved key: id",
             ));
         }

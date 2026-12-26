@@ -19,8 +19,8 @@
 // SOFTWARE.
 
 use sha2::{Digest, Sha256};
-use boson_api::{Id, Result};
-use crate::errors::EncodingError;
+use boson_api::Id;
+use crate::{Error, Result};
 
 pub trait MessageOriginated {
     fn id(&self) -> &Id;
@@ -40,6 +40,6 @@ pub trait MessageOriginated {
         sha.update(timestamp.to_be_bytes());
         let bytes = sha.finalize();
         Id::try_from_bytes(bytes.as_slice())
-            .map_err(|error| EncodingError::new(error.to_string()).into())
+            .map_err(|error| Error::encoding(error.to_string()))
     }
 }

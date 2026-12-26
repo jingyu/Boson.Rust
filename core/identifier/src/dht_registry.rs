@@ -20,14 +20,11 @@
 
 use std::sync::Arc;
 
-use boson_api::{
-    errors::{ArgumentError, StateError},
-    CryptoIdentity, Id, Identity, Node, Result, SignedBuilder,
-};
+use boson_api::{CryptoIdentity, Id, Identity, Node, SignedBuilder};
 
 use super::{
-    CachedResolver, Card, DHTResolver, PublishedCard, Registry, RegistryResolver, ResolutionCache,
-    ResolutionOptions, ResolutionResult, Resolver,
+    CachedResolver, Card, DHTResolver, Error, PublishedCard, Registry, RegistryResolver,
+    ResolutionCache, ResolutionOptions, ResolutionResult, Resolver, Result,
 };
 
 pub struct DHTRegistry {
@@ -56,13 +53,13 @@ impl DHTRegistry {
         version: i32,
     ) -> Result<()> {
         if version < 0 {
-            return Err(ArgumentError::new("version must be non-negative"));
+            return Err(Error::invalid_input("version must be non-negative"));
         }
         if identity.id() != card.id() {
-            return Err(ArgumentError::new("identity id does not match card id"));
+            return Err(Error::invalid_input("identity id does not match card id"));
         }
         if !card.is_genuine() {
-            return Err(StateError::new("card is not genuine"));
+            return Err(Error::invalid_state("card is not genuine"));
         }
 
         let data: Vec<u8> = card.into();
@@ -84,10 +81,10 @@ impl Registry for DHTRegistry {
         last_version: i32,
     ) -> Result<i32> {
         if identity.id() != card.id() {
-            return Err(ArgumentError::new("identity id does not match card id"));
+            return Err(Error::invalid_input("identity id does not match card id"));
         }
         if !card.is_genuine() {
-            return Err(StateError::new("card is not genuine"));
+            return Err(Error::invalid_state("card is not genuine"));
         }
 
         let kept = self.node.get_value(card.id()).await?;
@@ -102,7 +99,7 @@ impl Registry for DHTRegistry {
             .max(found.map(|value| value.sequence_number()).unwrap_or(-1));
         let version = highest
             .checked_add(1)
-            .ok_or_else(|| ArgumentError::new("card version is exhausted"))?;
+            .ok_or_else(|| Error::invalid_input("card version is exhausted"))?;
 
         self.register(identity, card, version).await?;
         self.resolver.invalidate(card.id());

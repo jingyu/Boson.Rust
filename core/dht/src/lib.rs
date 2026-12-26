@@ -138,12 +138,12 @@ mod dht;
 mod dht_verticle;
 mod eligible_peers;
 mod eligible_value;
+mod error;
 mod node_verticle;
 mod storage;
 mod suspicious_node_detector;
 mod token_manager;
 
-pub mod errors;
 pub mod node;
 pub mod node_options;
 
@@ -156,9 +156,12 @@ pub use suspicious_node_detector::{
 };
 
 pub use crate::{
+    error::{Error, Result},
     node::KadNode,
     node_options::{NodeOptions, DEFAULT_DHT_PORT},
 };
+
+pub(crate) type Promise<T> = boson_api::Promise<T, Error>;
 
 pub(crate) mod utils {
     use std::net::{IpAddr, SocketAddr};

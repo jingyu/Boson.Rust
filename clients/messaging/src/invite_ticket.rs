@@ -34,16 +34,11 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use sha2::{Digest,Sha256};
 
 use boson_api::{
-    Error,
-    Result,
     utils,
     Id,
     Identity,
 };
-use super::errors::{
-    AuthenticationError,
-    EncodingError,
-};
+use crate::{Error, Result};
 
 /// Default ticket lifetime: seven days in milliseconds.
 pub const DEFAULT_EXPIRATION_MS: u64 = 7 * 24 * 60 * 60 * 1000;
@@ -125,7 +120,7 @@ impl InviteTicket {
         );
         let signature = inviter
             .sign(&digest)
-            .map_err(|e| AuthenticationError::new(e.to_string()))?;
+            .map_err(|e| Error::authentication(e.to_string()))?;
 
         Ok(Self {
             channel_id,
@@ -211,8 +206,7 @@ impl TryFrom<&[u8]> for InviteTicket {
 
     fn try_from(value: &[u8]) -> Result<Self> {
         serde_json::from_slice(value).map_err(|e| {
-            EncodingError::new(format!(
-                "Decoding invite ticket error: {e}")).into()
+            Error::encoding(format!("Decoding invite ticket error: {e}"))
         })
     }
 }
@@ -223,8 +217,7 @@ impl FromStr for InviteTicket {
     fn from_str(value: &str) -> Result<Self> {
         serde_json::from_str(value)
             .map_err(|e| {
-                EncodingError::new(format!(
-                    "Decoding invite ticket error: {e}")).into()
+                Error::encoding(format!("Decoding invite ticket error: {e}"))
             })
     }
 }

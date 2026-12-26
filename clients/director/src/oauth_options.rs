@@ -20,11 +20,10 @@
 
 use std::fmt;
 
-use boson_api::{
-    errors::{ArgumentError, Result},
-    Id,
-};
+use boson_api::Id;
 use url::Url;
+
+use crate::{Error, Result};
 
 /// Options for the OAuth sign-in session client.
 #[derive(Clone)]
@@ -103,12 +102,12 @@ impl OAuthOptions {
 
 fn parse_director_url(url: &str) -> Result<Url> {
     let url = Url::parse(url)
-        .map_err(|error| ArgumentError::new(format!("Invalid Director URL: {error}")))?;
+        .map_err(|error| Error::invalid_input(format!("Invalid Director URL: {error}")))?;
     if !matches!(url.scheme(), "http" | "https") {
-        return Err(ArgumentError::new("Director URL must use http or https").into());
+        return Err(Error::invalid_input("Director URL must use http or https"));
     }
     if url.host_str().is_none() {
-        return Err(ArgumentError::new("Director URL must have a host").into());
+        return Err(Error::invalid_input("Director URL must have a host"));
     }
     Ok(url)
 }

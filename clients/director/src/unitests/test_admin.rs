@@ -11,13 +11,16 @@ fn admin_page_query_contains_pagination_and_ordering() {
 #[test]
 fn admin_response_errors_preserve_http_classification() {
     let error = admin_response_error(404, r#"{"message":"not found"}"#);
-    assert!(error.downcast_ref::<NotFoundError>().is_some());
+    assert!(matches!(error, Error::NotFound(_)));
+    assert_eq!(error.status(), Some(404));
 
     let error = admin_response_error(401, "unauthorized");
-    assert!(error.downcast_ref::<UnauthorizedError>().is_some());
+    assert!(matches!(error, Error::Unauthorized(_)));
+    assert_eq!(error.status(), Some(401));
 
     let error = admin_response_error(409, "conflict");
-    assert!(error.downcast_ref::<ConflictError>().is_some());
+    assert!(matches!(error, Error::Conflict(_)));
+    assert_eq!(error.status(), Some(409));
 }
 
 #[test]

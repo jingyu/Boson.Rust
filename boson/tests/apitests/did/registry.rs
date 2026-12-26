@@ -78,7 +78,10 @@ mod tests {
         let identity = CryptoIdentity::new();
         let card = boson::did::Card::builder(identity.clone()).build().unwrap();
 
-        assert!(registry.register(&identity, &card, -1).await.is_err());
+        assert!(matches!(
+            registry.register(&identity, &card, -1).await,
+            Err(boson::identifier::Error::InvalidInput(_))
+        ));
         drop(registry);
         let _ = fs::remove_dir_all(path);
     }
@@ -92,7 +95,10 @@ mod tests {
         let other = CryptoIdentity::new();
         let card = boson::did::Card::builder(other).build().unwrap();
 
-        assert!(registry.register(&identity, &card, 0).await.is_err());
+        assert!(matches!(
+            registry.register(&identity, &card, 0).await,
+            Err(boson::identifier::Error::InvalidInput(_))
+        ));
         drop(registry);
         let _ = fs::remove_dir_all(path);
     }

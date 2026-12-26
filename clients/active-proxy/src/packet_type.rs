@@ -18,8 +18,9 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-use boson_api::{errors::StateError, Result};
 use std::fmt;
+
+use crate::{Error, Result};
 
 const ACK_MASK: u8 = 0x80;
 const TYPE_MASK: u8 = 0x7F;
@@ -146,7 +147,7 @@ impl DataType {
     fn from(ack: bool) -> Result<PacketType> {
         let t = Self::default();
         match ack {
-            true => Err(StateError::new(
+            true => Err(Error::malformed(
                 "Should never happen: Data packet should not be with ack",
             )),
             false => Ok(PacketType::Data(t)),
@@ -167,7 +168,7 @@ impl ErrType {
     fn from(ack: bool) -> Result<PacketType> {
         let t = Self::default();
         match ack {
-            true => Err(StateError::new(
+            true => Err(Error::malformed(
                 "Should never happen: Error packet should not be with ack",
             )),
             false => Ok(PacketType::Error(t)),
@@ -205,7 +206,7 @@ impl PacketType {
             DisconnType::MIN..=DisconnType::MAX => DisconnType::from(ack),
             DataType::MIN..=DataType::MAX => DataType::from(ack),
             ErrType::MIN..=ErrType::MAX => ErrType::from(ack),
-            _ => Err(StateError::new(format!("Invalid packet type: {}", input))),
+            _ => Err(Error::malformed(format!("Invalid packet type: {}", input))),
         }
     }
 

@@ -28,18 +28,9 @@ use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
 use serde::{Deserialize, Serialize};
 
-use crate::errors::{
-    Error,
-    Result,
-    StateError,
-    ArgumentError,
-};
 use crate::{
-    CryptoIdentity,
-    Id,
-    Identity,
     signature::{self, KeyPair, PrivateKey},
-    utils
+    utils, ApiError, ApiResult, CryptoIdentity, Id, Identity,
 };
 
 #[derive(Default)]
@@ -138,34 +129,42 @@ impl<'a> PeerBuilder<'a> {
         self
     }
 
-    pub fn build(mut self) -> Result<PeerInfo> {
+    pub fn build(mut self) -> ApiResult<PeerInfo> {
         let Some(endpoint) = self.endpoint.as_ref() else {
-            return Err(StateError::new("Missing endpoint."));
+            return Err(ApiError::invalid_state("Missing endpoint."));
         };
         if endpoint.is_empty() {
-            return Err(StateError::new("Endpoint cannot be empty."));
+            return Err(ApiError::invalid_state("Endpoint cannot be empty."));
         }
         if self.seq < 0 {
-            return Err(ArgumentError::new("Sequence number cannot be negative."));
+            return Err(ApiError::invalid_input("Sequence number cannot be negative."));
         }
 
         if let Some(for_update) = self.for_update.as_ref() {
             if for_update.is_authenticated() || self.node.is_none() {
-                return Err(StateError::new("Cannot remove node authentication from an authenticated peer info"));
+                return Err(ApiError::invalid_state(
+                    "Cannot remove node authentication from an authenticated peer info",
+                ));
             }
             if self.seq != for_update.sequence_number() + 1 {
-                return Err(StateError::new("Cannot change sequence for an update."));
+                return Err(ApiError::invalid_state(
+                    "Cannot change sequence for an update.",
+                ));
             }
             if self.fingerprint != for_update.fingerprint() {
-                return Err(StateError::new("Cannot change fingerprint for an update."));
+                return Err(ApiError::invalid_state(
+                    "Cannot change fingerprint for an update.",
+                ));
             }
             if self.identity.as_ref().map(|id| id.id()) != Some(for_update.id()) {
-                return Err(ArgumentError::new("Cannot change identity for an update."));
+                return Err(ApiError::invalid_input(
+                    "Cannot change identity for an update.",
+                ));
             }
             if for_update.nodeid().is_some()
                 && self.node.map(|node| node.id()) != for_update.nodeid()
             {
-                return Err(ArgumentError::new(
+                return Err(ApiError::invalid_input(
                     "Cannot change node identity of an authenticated peer.",
                 ));
             }
@@ -173,7 +172,7 @@ impl<'a> PeerBuilder<'a> {
 
         if self.identity.is_none() {
             if self.for_update.is_some() {
-                return Err(StateError::new("Missing identity for an update."));
+                return Err(ApiError::invalid_state("Missing identity for an update."));
             }
             self.identity = Some(CryptoIdentity::random());
             self.keep_private_key = true;
@@ -185,14 +184,10 @@ impl<'a> PeerBuilder<'a> {
             self.fingerprint
         };
 
-        if self.seq < 0 {
-            return Err(StateError::new("Invalid sequence number"));
-        }
-
         let payload = endpoint.len()
             + self.extra.as_ref().map_or(0, |extra| extra.len());
         if payload > Self::MAX_PAYLOAD_BYTES {
-            return Err(StateError::new(format!(
+            return Err(ApiError::invalid_state(format!(
                 "Invalid endpoint and extra data: {payload} bytes together, longer than the {} they share",
                 Self::MAX_PAYLOAD_BYTES
             )));
@@ -254,7 +249,7 @@ impl PeerInfo {
         fingerprint: u64,
         endpoint: String,
         extra: Option<Vec<u8>>,
-    ) -> Result<Self> {
+    ) -> ApiResult<Self> {
 
         let pk: Id = peer.id().clone();
         let (node_id, node_sig) = if let Some(identity) = node_identity {
@@ -366,18 +361,14 @@ impl PeerInfo {
         self.extra.as_deref()
     }
 
-    pub fn extra(&self) -> Result<Option<serde_json::Map<String, serde_json::Value>>> {
+    pub fn extra(&self) -> ApiResult<Option<serde_json::Map<String, serde_json::Value>>> {
         let Some(data) = self.extra.as_deref() else {
             return Ok(None);
         };
         if data.is_empty() {
             return Ok(None);
         }
-        serde_json::from_slice(data)
-            .map(Some)
-            .map_err(|e|
-                StateError::new(format!("Invalid extra data: {e}")).into()
-            )
+        Ok(Some(serde_json::from_slice(data)?))
     }
 
     pub fn payload_size(&self) -> usize {
@@ -404,7 +395,7 @@ impl PeerInfo {
         endpoint: &str,
         node: Option<&CryptoIdentity>,
         extra: Option<Vec<u8>>,
-    ) -> Result<Self> {
+    ) -> ApiResult<Self> {
         let mut builder = self.update().with_endpoint(endpoint);
         if let Some(node) = node {
             builder = builder.with_node(node);
@@ -628,21 +619,21 @@ impl From<PeerInfo> for PeerInfoRaw {
 }
 
 impl TryFrom<PeerInfoRaw> for PeerInfo {
-    type Error = Error;
+    type Error = ApiError;
 
     fn try_from(sp: PeerInfoRaw) -> StdResult<Self, Self::Error> {
         if sp.endpoint.is_empty() {
-            return Err(StateError::new("invalid peer: missing endpoint"));
+            return Err(ApiError::invalid_state("invalid peer: missing endpoint"));
         }
         if sp.sig.len() != signature::Signature::BYTES {
-            return Err(StateError::new(format!(
+            return Err(ApiError::invalid_signature(format!(
                 "invalid peer: invalid signature length {}, expected {}",
                 sp.sig.len(),
                 signature::Signature::BYTES
             )));
         }
         if sp.nodeid.is_some() != sp.node_sig.is_some() {
-            return Err(StateError::new(
+            return Err(ApiError::invalid_state(
                 "invalid peer: nodeid and node signature must both be present or absent",
             ));
         }
@@ -658,7 +649,7 @@ impl TryFrom<PeerInfoRaw> for PeerInfo {
             sp.extra,
         );
         if !peer.is_valid() {
-            return Err(StateError::new(
+            return Err(ApiError::invalid_signature(
                 "invalid peer: signature verification failed",
             ));
         }

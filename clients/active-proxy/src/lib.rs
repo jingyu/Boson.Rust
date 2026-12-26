@@ -25,6 +25,7 @@
 mod connection;
 mod connection_handler;
 mod connection_registry;
+mod error;
 mod packet;
 mod packet_type;
 mod session;
@@ -46,6 +47,7 @@ pub mod options;
 
 pub use {
     client::ActiveProxyClient as Client,
+    error::{Error, Result},
     options::{AnnouncePeerHandler, Options, OptionsBuilder},
 };
 

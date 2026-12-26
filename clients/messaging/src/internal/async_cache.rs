@@ -26,7 +26,8 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
-use boson_api::{Id, Result};
+use boson_api::Id;
+use crate::Result;
 
 use super::MessagingRepository;
 

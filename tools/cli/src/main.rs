@@ -31,6 +31,8 @@ use clap::{Args, Parser, Subcommand};
 
 use director::ConnectionOptions;
 
+pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
 /// The Boson command line client.
 #[derive(Parser, Debug)]
 #[command(name = "boson-cli", version)]
@@ -336,7 +338,7 @@ async fn main() {
 }
 
 /// Reports a command of the Java `boson-cli` that has no Rust implementation yet.
-fn pending(command: &str) -> boson::Result<()> {
+fn pending(command: &str) -> Result<()> {
     eprintln!("boson-cli {command}: not implemented yet");
     std::process::exit(2);
 }

@@ -20,11 +20,9 @@
 
 use super::{
     cryptobox::{self, CryptoBox, Nonce},
-    signature::{self, Signature},
-    CryptoContext,
-    Id,
     identity::Identity,
-    errors::{ArgumentError, Result},
+    signature::{self, Signature},
+    ApiError, ApiResult, CryptoContext, Id,
 };
 use std::hash;
 
@@ -65,7 +63,7 @@ impl CryptoIdentity {
 }
 
 impl CryptoIdentity {
-    fn crypto_box_for(&self, id: &Id) -> Result<CryptoBox> {
+    fn crypto_box_for(&self, id: &Id) -> ApiResult<CryptoBox> {
         Ok(CryptoBox::try_from((
             &id.to_encryption_key()?,
             self.encryption_key.private_key(),
@@ -94,9 +92,9 @@ impl hash::Hash for CryptoIdentity {
 }
 
 impl TryFrom<&[u8]> for CryptoIdentity {
-    type Error = super::Error;
+    type Error = ApiError;
 
-    fn try_from(private_key: &[u8]) -> Result<Self> {
+    fn try_from(private_key: &[u8]) -> ApiResult<Self> {
         Ok(Self::from_keypair(signature::KeyPair::try_from(private_key)?))
     }
 }
@@ -124,13 +122,13 @@ impl Identity for CryptoIdentity {
         &self.id
     }
 
-    fn sign(&self, data: &[u8]) -> Result<Vec<u8>> {
+    fn sign(&self, data: &[u8]) -> ApiResult<Vec<u8>> {
         Ok(self.signature_key.private_key().sign(data)?.to_vec())
     }
 
-    fn sign_into(&self, data: &[u8], sig: &mut [u8]) -> Result<usize> {
+    fn sign_into(&self, data: &[u8], sig: &mut [u8]) -> ApiResult<usize> {
         if sig.len() != Signature::BYTES {
-            return Err(ArgumentError::new(format!(
+            return Err(ApiError::invalid_input(format!(
                 "Incorrect signature length {}, expected {}",
                 sig.len(),
                 Signature::BYTES
@@ -141,30 +139,37 @@ impl Identity for CryptoIdentity {
         Ok(Signature::BYTES)
     }
 
-    fn verify(&self, data: &[u8], sig: &[u8]) -> Result<bool> {
+    fn verify(&self, data: &[u8], sig: &[u8]) -> ApiResult<bool> {
         Ok(signature::verify(data, sig, self.signature_key.public_key()))
     }
 
-    fn encrypt(&self, rec: &Id, plain: &[u8]) -> Result<Vec<u8>> {
-        let mut cipher = vec![0u8; plain.len() + Self::OVERHEAD_PADDED_NONCE];
+    fn encrypt(&self, rec: &Id, plain: &[u8]) -> ApiResult<Vec<u8>> {
+        let len = plain
+            .len()
+            .checked_add(Self::OVERHEAD_PADDED_NONCE)
+            .ok_or(ApiError::Crypto(boson_crypto::Error::LengthOverflow))?;
+        let mut cipher = vec![0u8; len];
         self.encrypt_into(rec, plain, &mut cipher).map(|_| cipher)
     }
 
-    fn decrypt(&self, sender: &Id, cipher: &[u8]) -> Result<Vec<u8>> {
+    fn decrypt(&self, sender: &Id, cipher: &[u8]) -> ApiResult<Vec<u8>> {
         if cipher.len() <= Self::OVERHEAD_PADDED_NONCE {
-            return Err(ArgumentError::new(format!(
-                "Ciphertext length {} must be longer than the overhead {}",
-                cipher.len(),
-                Self::OVERHEAD_PADDED_NONCE
-            )));
+            return Err(ApiError::Crypto(boson_crypto::Error::DecryptionFailed));
         }
         let mut plain = vec![0u8; cipher.len() - Self::OVERHEAD_PADDED_NONCE];
         self.decrypt_into(sender, cipher, &mut plain).map(|_| plain)
     }
 
-    fn encrypt_into(&self, recipient: &Id, plain: &[u8], cipher: &mut [u8]) -> Result<usize> {
-        if cipher.len() < plain.len() + Self::OVERHEAD_PADDED_NONCE {
-            return Err(ArgumentError::new("The output buffer is insufficient."));
+    fn encrypt_into(&self, recipient: &Id, plain: &[u8], cipher: &mut [u8]) -> ApiResult<usize> {
+        let required = plain
+            .len()
+            .checked_add(Self::OVERHEAD_PADDED_NONCE)
+            .ok_or(ApiError::Crypto(boson_crypto::Error::LengthOverflow))?;
+        if cipher.len() < required {
+            return Err(ApiError::BufferTooSmall {
+                required,
+                actual: cipher.len(),
+            });
         }
         let nonce = Nonce::random();
         cipher[..Nonce::BYTES].copy_from_slice(nonce.as_bytes());
@@ -178,20 +183,16 @@ impl Identity for CryptoIdentity {
         Ok(Nonce::BYTES + written)
     }
 
-    fn decrypt_into(&self, sender: &Id, cipher: &[u8], plain: &mut [u8]) -> Result<usize> {
+    fn decrypt_into(&self, sender: &Id, cipher: &[u8], plain: &mut [u8]) -> ApiResult<usize> {
         if cipher.len() <= Self::OVERHEAD_PADDED_NONCE {
-            return Err(ArgumentError::new(format!(
-                "Ciphertext length {} must be longer than the overhead {}",
-                cipher.len(),
-                Self::OVERHEAD_PADDED_NONCE
-            )));
+            return Err(ApiError::Crypto(boson_crypto::Error::DecryptionFailed));
         }
-        if plain.len() < cipher.len() - Self::OVERHEAD_PADDED_NONCE {
-            return Err(ArgumentError::new(format!(
-                "Plaintext buffer length {} is smaller than the required {}",
-                plain.len(),
-                cipher.len() - Self::OVERHEAD_PADDED_NONCE
-            )));
+        let required = cipher.len() - Self::OVERHEAD_PADDED_NONCE;
+        if plain.len() < required {
+            return Err(ApiError::BufferTooSmall {
+                required,
+                actual: plain.len(),
+            });
         }
         let nonce = &cipher[..Nonce::BYTES];
         self.decrypt_with_nonce_into(sender, nonce, &cipher[Nonce::BYTES..], plain)
@@ -202,8 +203,12 @@ impl Identity for CryptoIdentity {
         rec: &Id,
         nonce: &[u8],
         plain: &[u8],
-    ) -> Result<Vec<u8>> {
-        let mut cipher = vec![0u8; plain.len() + Self::OVERHEAD_BASE];
+    ) -> ApiResult<Vec<u8>> {
+        let len = plain
+            .len()
+            .checked_add(Self::OVERHEAD_BASE)
+            .ok_or(ApiError::Crypto(boson_crypto::Error::LengthOverflow))?;
+        let mut cipher = vec![0u8; len];
         self.encrypt_with_nonce_into(rec, nonce, plain, &mut cipher)
             .map(|_| cipher)
     }
@@ -213,13 +218,9 @@ impl Identity for CryptoIdentity {
         sender: &Id,
         nonce: &[u8],
         cipher: &[u8],
-    ) -> Result<Vec<u8>> {
+    ) -> ApiResult<Vec<u8>> {
         if cipher.len() <= Self::OVERHEAD_BASE {
-            return Err(ArgumentError::new(format!(
-                "Ciphertext length {} must be longer than the overhead {}",
-                cipher.len(),
-                Self::OVERHEAD_BASE
-            )));
+            return Err(ApiError::Crypto(boson_crypto::Error::DecryptionFailed));
         }
         let mut plain = vec![0u8; cipher.len() - Self::OVERHEAD_BASE];
         self.decrypt_with_nonce_into(sender, nonce, cipher, &mut plain)
@@ -232,9 +233,16 @@ impl Identity for CryptoIdentity {
         nonce: &[u8],
         plain: &[u8],
         cipher: &mut [u8],
-    ) -> Result<usize> {
-        if cipher.len() < plain.len() + Self::OVERHEAD_BASE {
-            return Err(ArgumentError::new("The output buffer is insufficient."));
+    ) -> ApiResult<usize> {
+        let required = plain
+            .len()
+            .checked_add(Self::OVERHEAD_BASE)
+            .ok_or(ApiError::Crypto(boson_crypto::Error::LengthOverflow))?;
+        if cipher.len() < required {
+            return Err(ApiError::BufferTooSmall {
+                required,
+                actual: cipher.len(),
+            });
         }
 
         let nonce = Nonce::try_from(nonce)?;
@@ -249,20 +257,16 @@ impl Identity for CryptoIdentity {
         nonce: &[u8],
         cipher: &[u8],
         plain: &mut [u8],
-    ) -> Result<usize> {
+    ) -> ApiResult<usize> {
         if cipher.len() <= Self::OVERHEAD_BASE {
-            return Err(ArgumentError::new(format!(
-                "Ciphertext length {} must be longer than the overhead {}",
-                cipher.len(),
-                Self::OVERHEAD_BASE
-            )));
+            return Err(ApiError::Crypto(boson_crypto::Error::DecryptionFailed));
         }
-        if plain.len() < cipher.len() - Self::OVERHEAD_BASE {
-            return Err(ArgumentError::new(format!(
-                "Plaintext buffer length {} is smaller than the required {}",
-                plain.len(),
-                cipher.len() - Self::OVERHEAD_BASE
-            )));
+        let required = cipher.len() - Self::OVERHEAD_BASE;
+        if plain.len() < required {
+            return Err(ApiError::BufferTooSmall {
+                required,
+                actual: plain.len(),
+            });
         }
         let nonce = Nonce::try_from(nonce)?;
         Ok(self
@@ -270,7 +274,7 @@ impl Identity for CryptoIdentity {
             .decrypt_into(cipher, plain, &nonce)?)
     }
 
-    fn create_crypto_context(&self, id: &Id) -> Result<CryptoContext> {
+    fn create_crypto_context(&self, id: &Id) -> ApiResult<CryptoContext> {
         Ok(CryptoContext::new(
             *id,
             CryptoBox::try_from((&id.to_encryption_key()?, self.encryption_key.private_key()))?,

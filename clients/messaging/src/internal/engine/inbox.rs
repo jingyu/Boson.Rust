@@ -36,8 +36,6 @@ use log::{debug, error, info, warn, trace};
 use rumqttc::Publish;
 
 use boson_api::{
-    Result,
-    errors::{DBError, StateError},
     signature,
     CryptoIdentity,
     Id,
@@ -48,13 +46,14 @@ use crate::{
     ChannelHandler,
     ChannelMember,
     ChannelMemberHandler,
+    Error,
     FriendRequestHandler,
     MessageHandler,
     MessageOriginated,
+    Result,
     channel::{Permission, Role},
     contact::{ContactHandler, ContactType},
-    errors::{AuthenticationError, EncodingError},
-    MessageType
+    MessageType,
 };
 use crate::internal::{
     ContactMutation,
@@ -141,18 +140,19 @@ impl ClientEngine {
         if publish.payload.len() > MAX_INCOMING_PACKET_SIZE {
             error!("Ignored MQTT message on '{}': payload {} exceeds incoming packet size limit {}",
                  publish.topic, publish.payload.len(), MAX_INCOMING_PACKET_SIZE);
-            return Err(EncodingError::new(
-                &format!("Ignored MQTT message on '{}': payload exceeds incoming packet size limit",
-                 publish.topic
+            return Err(Error::encoding(format!(
+                "Ignored MQTT message on '{}': payload exceeds incoming packet size limit",
+                publish.topic
             )));
         }
         let topic = publish
             .topic
             .parse::<Topic>()
             .map_err(|_| {
-                EncodingError::new(
-                    &format!("Ignored MQTT message on '{}': unexpected topic", publish.topic)
-                )
+                Error::encoding(format!(
+                    "Ignored MQTT message on '{}': unexpected topic",
+                    publish.topic
+                ))
             })?;
 
         let payload = self
@@ -160,21 +160,23 @@ impl ClientEngine {
             .borrow()
             .decrypt(&publish.payload)
             .map_err(|_| {
-                EncodingError::new(
-                    &format!("Ignored MQTT message on '{}': decryption failed", publish.topic)
-                )
+                Error::encoding(format!(
+                    "Ignored MQTT message on '{}': decryption failed",
+                    publish.topic
+                ))
             })?;
 
         let message: PhotonMessage = serde_cbor::from_slice(&payload)
-            .map_err(|_| EncodingError::new(
-                &format!("Ignored MQTT message on '{}': deserialization of Photon message failed",
+            .map_err(|_| Error::encoding(format!(
+                "Ignored MQTT message on '{}': deserialization of Photon message failed",
                 publish.topic
             )))?;
 
         if message.version() != MESSAGE_VERSION as i32 {
-            return Err(EncodingError::new(
-                &format!("Ignored MQTT message on '{}': unsupported message version", publish.topic)
-            ));
+            return Err(Error::encoding(format!(
+                "Ignored MQTT message on '{}': unsupported message version",
+                publish.topic
+            )));
         }
 
         Ok((topic, message))
@@ -251,32 +253,32 @@ impl ClientEngine {
             Value::Bytes(payload) => payload,
             other => {
                 message.payload = other;
-                return Err(EncodingError::new("Message payload is not binary").into());
+                return Err(Error::encoding("Message payload is not binary"));
             }
         };
 
         let decrypted = match message_type {
             MessageType::Content => {
                 let Some(conversation_id) = message.conversation_id() else {
-                    return Err(StateError::new(
-                        "Received a message with no conversation Id")
-                    .into());
+                    return Err(Error::invalid_state(
+                        "Received a message with no conversation Id",
+                    ));
                 };
                 let Some(contact) = self.get_contact(&conversation_id).await else {
-                    return Err(StateError::new(format!(
+                    return Err(Error::invalid_state(format!(
                         "Received a message for unknown contact {conversation_id}"
-                    )).into());
+                    )));
                 };
 
                 if contact.is_blocked() {
-                    return Err(StateError::new(
-                        "Received a message from a blocked contact"
-                    ).into());
+                    return Err(Error::invalid_state(
+                        "Received a message from a blocked contact",
+                    ));
                 }
                 if contact.contact_type() == ContactType::Auto {
-                    return Err(StateError::new(
-                        "Received a message from a contact of no friend."
-                    ).into());
+                    return Err(Error::invalid_state(
+                        "Received a message from a contact of no friend.",
+                    ));
                 }
 
                 // A blocked user's messages in a channel are still delivered: the channel is a shared
@@ -300,14 +302,14 @@ impl ClientEngine {
                     payload
                 } else if recipient == *self.user_id() {
                     self.user_identity.decrypt(&from, &payload).map_err(|error| {
-                        AuthenticationError::new(format!("Decrypting {message_type:?} failed: {error}"))
+                        Error::authentication(format!("Decrypting {message_type:?} failed: {error}"))
                     })?
                 } else {
                     let channel = self.get_channel(&recipient).ok_or_else(|| {
-                        StateError::new(format!("Received a {message_type:?} from unknown channel {recipient}"))
+                        Error::invalid_state(format!("Received a {message_type:?} from unknown channel {recipient}"))
                     })?;
                     if channel.is_blocked() {
-                        return Err(StateError::new("Received a message from a blocked channel").into());
+                        return Err(Error::invalid_state("Received a message from a blocked channel"));
                     }
                     let conversation = self.conversation_or_create(&recipient).await?;
                     let mut conversation = conversation.borrow_mut();
@@ -318,7 +320,7 @@ impl ClientEngine {
             MessageType::Handshake => {
                 let friend_id = if from == *self.user_id() { &recipient } else { &from };
                 self.user_identity.decrypt(&friend_id, &payload).map_err(|error| {
-                    AuthenticationError::new(format!("Decrypting handshake failed: {error}"))
+                    Error::authentication(format!("Decrypting handshake failed: {error}"))
                 })?
             }
         };
@@ -379,19 +381,19 @@ impl ClientEngine {
 
     fn try_on_device_inbox_message(&self, message: PhotonMessage, from: &Id) -> Result<()> {
         if message.message_type() != MessageType::Control {
-            return Err(EncodingError::new(
+            return Err(Error::encoding(
                 "Ignoring non-control message from device inbox"
             ));
         }
         if message.recipient() != self.user_id()
             && message.recipient() != self.device_id()
         {
-            return Err(EncodingError::new(
+            return Err(Error::encoding(
                 "Ignoring device RPC response for another device"
             ));
         }
         let Value::Bytes(payload) = message.payload else {
-            return Err(EncodingError::new(
+            return Err(Error::encoding(
                 "Rpc response payload is not binary, ignoring message"
             ));
         };
@@ -877,15 +879,15 @@ impl ClientEngine {
         self.repository
             .borrow_mut()
             .update_channel_members_role(channel_id, ids, role as i32)
-            .map_err(|error| DBError::new(
-                &format!("Persist channel member role error: {error}")))?;
+            .map_err(|error| Error::database(
+                format!("Persist channel member role error: {error}")))?;
         channel.invalidate_members();
 
         let members = self.repository
             .borrow_mut()
             .load_channel_members(channel_id, ids)
-            .map_err(|error| DBError::new(
-                &format!("Load channel members error: {error}")))?
+            .map_err(|error| Error::database(
+                format!("Load channel members error: {error}")))?
             .into_iter()
             .map(|member| Box::new(member) as ChannelMember)
             .collect();
@@ -900,13 +902,13 @@ impl ClientEngine {
         let request = RPCRequest::contact_mutate(0, mutation);
         let result = self.send_rpccall(&Id::default(), request).await?;
         let response::Value::ContactMutate(revision) = result else {
-            return Err(EncodingError::new("RPC result is not contact mutate").into());
+            return Err(Error::encoding("RPC result is not contact mutate"));
         };
 
         self.repository.borrow_mut()
             .remove_contacts(revision, contact_ids)
-            .map_err(|e| DBError::new(
-                &format!("Removing contacts error: {e}"))
+            .map_err(|e| Error::database(
+                format!("Removing contacts error: {e}"))
             )?;
 
         self.advance_contacts_revision(revision);
@@ -921,7 +923,7 @@ impl ClientEngine {
         let request = RPCRequest::get_channel_info(0);
         let result = self.send_rpccall(&channel_id, request).await?;
         let response::Value::ChannelInfo(ci) = result else {
-            return Err(EncodingError::new("RPC result is not channel info").into());
+            return Err(Error::encoding("RPC result is not channel info"));
         };
 
         let mut contact = channel.photon_contact();
@@ -945,7 +947,7 @@ impl ClientEngine {
         let (contact, plaintext) = opaque.decode(&self.user_identity)?;
         let channel = match contact.contact_type() {
             ContactType::Channel => {
-                let info: ChannelContactInfo = serde_cbor::from_slice(&plaintext).map_err(|e| EncodingError::new(format!("Malformed channel contact: {e}")))?;
+                let info: ChannelContactInfo = serde_cbor::from_slice(&plaintext).map_err(|e| Error::encoding(format!("Malformed channel contact: {e}")))?;
                 Some(PhotonChannel::new(
                     contact.clone(),
                     info.owner,
@@ -969,7 +971,7 @@ impl ClientEngine {
                 return Ok(());
             }
             self.contact_sync_needed.set(sync.revision() > revision);
-            return Err(StateError::new(
+            return Err(Error::invalid_state(
                 "Contact sync revision does not match local state",
             ));
         }
@@ -1002,18 +1004,17 @@ impl ClientEngine {
             SyncType::UpToDate => unreachable!("handled above"),
         }
         self.commit_contact_state(previous, state)
-            .map_err(|e| e.into())
     }
 
     pub(super) fn apply_snapshot(&self, sync: &ContactSync, state: &mut ContactState) -> Result<()> {
         if sync.revision() < state.revision {
-            return Err(StateError::new("Invalid or outdated contact snapshot"));
+            return Err(Error::invalid_state("Invalid or outdated contact snapshot"));
         }
         state.contacts.clear();
         state.channels.clear();
         for opaque in sync.contacts() {
             if opaque.revision() > sync.revision() {
-                return Err(EncodingError::new(
+                return Err(Error::encoding(
                     "Contact revision exceeds snapshot revision",
                 ));
             }
@@ -1029,7 +1030,7 @@ impl ClientEngine {
             };
             let id = *contact.id();
             if state.contacts.contains_key(&id) {
-                return Err(EncodingError::new("Snapshot contains duplicate contacts"));
+                return Err(Error::encoding("Snapshot contains duplicate contacts"));
             }
             if let Some(channel) = channel {
                 state.channels.insert(id, channel);
@@ -1061,24 +1062,24 @@ impl ClientEngine {
         let superseded = Self::superseded_mutations(sync.mutations());
         for (index, mutation) in sync.mutations().iter().enumerate() {
             if mutation.revision() < 0 {
-                return Err(EncodingError::new("Contact mutation revision is negative"));
+                return Err(Error::encoding("Contact mutation revision is negative"));
             }
             if mutation.revision() < state.revision {
                 continue;
             }
             if mutation.revision() > state.revision {
                 self.contact_sync_needed.set(true);
-                return Err(StateError::new("Contact delta has a revision gap"));
+                return Err(Error::invalid_state("Contact delta has a revision gap"));
             }
             let next = state
                 .revision
                 .checked_add(1)
-                .ok_or_else(|| EncodingError::new("Contact revision is exhausted"))?;
+                .ok_or_else(|| Error::encoding("Contact revision is exhausted"))?;
 
             match mutation.data() {
                 Some(MutationData::Add(opaque) | MutationData::Update(opaque)) => {
                     if opaque.revision() != next {
-                        return Err(EncodingError::new(
+                        return Err(Error::encoding(
                             "Contact mutation revision is inconsistent",
                         ));
                     }
@@ -1121,7 +1122,7 @@ impl ClientEngine {
         if state.revision < sync.revision()
             || (state.revision > sync.revision() && state.revision > original_revision)
         {
-            return Err(EncodingError::new(
+            return Err(Error::encoding(
                 "Contact delta final revision is inconsistent",
             ));
         }
@@ -1489,7 +1490,7 @@ impl ClientEngine {
         from: &Id,
     ) -> Result<()> {
         if from == self.user_id() {
-            return Err(StateError::new("Received a message from self").into());
+            return Err(Error::invalid_state("Received a message from self"));
         }
 
         let content = match PhotonContent::parse(message.payload_as_bytes()) {
@@ -1510,7 +1511,7 @@ impl ClientEngine {
         }
 
         let Some(conversation_id) = message.conversation_id().copied() else {
-            return Err(StateError::new("Conversation ID is missing").into());
+            return Err(Error::invalid_state("Conversation ID is missing"));
         };
 
         match self.conversation_or_create(&conversation_id).await {
@@ -1577,9 +1578,9 @@ impl ClientEngine {
         // 3. Send it to the home peer and 4. decode the delta it reports.
         let result = self.send_rpccall(self.peer_id(), request).await?;
         let response::Value::ContactSync(sync) = result else {
-            let error = EncodingError::new("Unexpected response type for contact sync request");
+            let error = Error::encoding("Unexpected response type for contact sync request");
             error!("{error}");
-            return Err(error.into());
+            return Err(error);
         };
 
         // 5. Apply the delta to the local state.

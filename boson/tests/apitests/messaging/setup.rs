@@ -24,7 +24,8 @@ use tokio::sync::OnceCell;
 
 use boson::{
     director::{
-        Client as DirectorClient, Options as DirectorOptions, UnauthorizedError, UserRegistration,
+        Client as DirectorClient, Error as DirectorError, Options as DirectorOptions,
+        UserRegistration,
     },
     messaging::Options as MessagingOptions,
     Id,
@@ -115,7 +116,7 @@ async fn ensure_user_and_device(
                     "Failed to register device {device_id} for test user {name} ({user_id}) on {director_url}: {error}"
                 )
             }),
-        Err(error) if error.downcast_ref::<UnauthorizedError>().is_some() => {
+        Err(DirectorError::Unauthorized(_)) => {
             let registration = UserRegistration::new()
                 .with_name(name)
                 .with_initial_device(TEST_DEVICE_NAME, TEST_APP_NAME);
